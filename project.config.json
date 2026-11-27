@@ -1,0 +1,10 @@
+{
+  "project": "Final_Footy_Ai",
+  "repository": "https://github.com/DevilSinister/football_summary.git",
+  "branch": "jugaad2.0",
+  "database": "Final_footy_DB",
+  "sqlServer": ".\\SQLEXPRESS",
+  "odbcDriver": "ODBC Driver 18 for SQL Server",
+  "backendPort": 8001,
+  "frontendPort": 5173
+}

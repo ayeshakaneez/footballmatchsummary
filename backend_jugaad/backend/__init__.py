@@ -1,1 +1,0 @@
-"""Footy AI FastAPI backend."""

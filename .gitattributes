@@ -1,0 +1,2 @@
+# Keep source bytes stable for the bundled SHA-256 integrity manifests.
+* -text

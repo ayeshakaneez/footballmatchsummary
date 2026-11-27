@@ -1,0 +1,16 @@
+.batch-screen { max-width: 980px; margin: auto; padding: 28px 20px 80px; color: #17342a; }
+.batch-screen a { color: #087f35; }
+.batch-card { background: white; border: 1px solid #dfebe3; border-radius: 20px; padding: 24px; margin: 20px 0; box-shadow: 0 5px 20px #123c1710; }
+.batch-card h2 { font-size: 20px; overflow-wrap: anywhere; }
+.batch-muted { color: #62776a; font-size: 14px; }
+.batch-screen video { width: 100%; max-height: 500px; background: #101b15; border-radius: 12px; margin-top: 12px; }
+.batch-screen progress { width: 100%; accent-color: #0a983b; }
+.batch-screen button { background: #078b36; color: white; border: 0; border-radius: 10px; padding: 12px 18px; cursor: pointer; margin: 8px 8px 8px 0; }
+.batch-screen button:disabled { opacity: .5; cursor: default; }
+.batch-screen [role=alert] { color: #a32d21; }
+.batch-kits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.batch-kits img { width: 100%; border-radius: 12px; }
+.batch-kits input { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid #bacfc1; border-radius: 8px; margin: 10px 0; }
+.batch-event { margin-top: 12px; padding: 12px; border: 1px solid #dfebe3; border-radius: 10px; }
+.batch-event summary { cursor: pointer; }
+@media (max-width: 560px) { .batch-kits { grid-template-columns: 1fr; } .batch-card { padding: 16px; } }

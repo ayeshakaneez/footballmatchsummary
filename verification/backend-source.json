@@ -1,0 +1,33 @@
+{
+  "repository": "https://github.com/DevilSinister/football_summary.git",
+  "branch": "jugaad2.0",
+  "commit": "532a58700b2074a4d81a48bf4240faa87ee5f5b4",
+  "method": "GitHub branch archive",
+  "archiveSha256": "1c8ae71827c02dde4ab9d53bbc0174d03d411bb4646d9f30b5839a0e6386be38",
+  "localFileHashes": {
+    "tests/test_pipeline_optimization.py": "921b403326e6e960a9d3587b22c0a9738aee03795ed0a544cd84f009aa240da4",
+    "scoreboard/attribution.py": "46176b4c37c55c995fa41034d4063fb8a576a79d5bc6de36c841aa7e7a825760",
+    "tests/test_scoreboard.py": "69961d07f0ab828c43e5703e1cea844bf0381c0a95d5cc371b9e43802ec85cc1",
+    "tests/test_commentary.py": "9df1399dabb6faca8809a728ecc05e9755e68398d901c6e0c565d2596989c861",
+    "commentary/historical.py": "7d68e1039c3d3cdab668da3d10ff9c91ea2bcb67132f2e6ea6b93f554b519183",
+    "data/historical_players.json": "c9731432434c781c597070674c2949596246ba667a836a934c2ea6308cbe2944",
+    "tests/test_historical_commentary.py": "3960e3d7b28fe20c5b4932aa5e16285a83da5f16e1369df8cfa1159eaeb564cb",
+    "commentary/transcribe.py": "a97a9c1fd08cdc109a1aad694a0f513befc17972d41bb13496fdfcec902c96ea",
+    "scorer_identifier/goal_scorer.py": "3b9ac118c6182febf98783b4d6d6611407f68539c2e8a4b81591cad156c0d080",
+    "main.py": "dc0c3490523804b553cff89b27f7c1419244a5a1f96ed1b4b377cd6f9d9c6435",
+    "track_events/attribution.py": "c6fff0706e619fb3ef65a35bbbd8e3ee76efaa7d16de3868ec1f8441b4394f25",
+    "commentary/mentions.py": "2e5a85de7b8c696b38d1cb3c93921fab123d7119ee4eb827b6f7f84a0b910558",
+    "tests/test_event_attribution.py": "394a4a019602d253688f1ccdc21ce425afcf89580716ae20df5314056996e909",
+    "backend/app.py": "ee2a7a4d3b22e74ca7645ad6f35690b8540e7d556ea0ff9c5101136101e0e3ec",
+    "backend/routers/processing.py": "6cf2ee35edfbd25de5053b9b970ba3a4c6aae6e118bfe83591a0aa28138f07ca",
+    "backend/routers/batches.py": "1497bbf855ce6a37ab56e57c13a148e4ce5e4dcae8c0a1d76f1a071aff9e7c9e",
+    "batch_video.py": "a0926bcfbdb555d98a758b76d8610345c6c6546df61cd524ac944c4f1aa83468",
+    "feature_flags.py": "a8348c6da65077fab51c874971f80144d4c14986ab66485ca92111897b33982e",
+    "features.yaml": "bd88f8df3b7e4ccea321469a28d5706b7fd44da1805388273a6e309a4806ce48",
+    "tests/test_batch_video.py": "ce395f1735743c455c2cc4032f0cba9501d15fd85c786a14428cf2dd972c2caa",
+    "tests/test_batch_api.py": "70ea6aa6b17bd687f9f12ec21983baf6d606e624a11d64daba38b9b51243d26b",
+    "docs/HOW_TO_CHANGE_THINGS.md": "e2cab08c47baec64c954969f22be43c541bcb01684765f29997e8e14db933c0b",
+    "docs/TECHNICAL_GUIDE.md": "57a45de9248734fd9fa901b60c819ed64c0c8b293a2bd5f687647ea5721daca6",
+    ".gitignore": "a10ac6704dec4bc71c65ee096a49910c4244778908c9c2ca59133cc407fda9df"
+  }
+}

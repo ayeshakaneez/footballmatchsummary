@@ -1,97 +1,53 @@
-# Football Match Summary
+# Final Footy AI
 
-Football video analysis backend based on the `jugaad` branch of [DevilSinister/football_summary](https://github.com/DevilSinister/football_summary/tree/jugaad), with the current local backend improvements and pretrained weights.
+Open Final_Footy_Ai.code-workspace in VS Code. Double-click Start.cmd to run the React JS frontend and the original Python/FastAPI backend.
 
-The backend detects events, produces highlight clips, reads jersey numbers, and resolves player names against team rosters in SQL Server. Goal detection includes the E2E-Spot video model and scoreboard processing; foul detection retains the existing event model. Detection and player identification are imperfect; uncertain identities can appear as unconfirmed.
+Frontend: http://127.0.0.1:5173
+Backend API: http://127.0.0.1:8001/docs
+SQL Server: .\SQLEXPRESS (Windows authentication)
+Database: Final_footy_DB
+Demo login supplied by the backend: demo@footyai.com / password123
 
-## Included files
+The reference screens, CSS, assets, colors and typography are retained. Home has a Tools button for URL video analysis, team search, feature settings, and adding/removing player reference images. Team confirmation suggests roster names. Summaries now show every backend event type, participants, assists, pass statistics, shots on target and highlight reels when available.
 
-- `backend_jugaad/`: backend source, tests, roster JSON files, training notebooks, documentation, and model weights.
-- `scripts/`: launcher and compatibility adapter for the original database structure.
-- `frontend/`: React frontend source and dependency manifests, including the live frame-count processing display.
-- `AGENTS.md`: guidance for coding agents. Additional backend guidance is in `backend_jugaad/AGENTS.md`.
+The React score card shows goals detected in the uploaded video. Both teams start at zero. If the broadcast goes from 4–0 to 5–0 with one detected goal, the clip score is 1–0. The backend uses the broadcast graphic to help identify and confirm goals, then saves the per-team count after merging duplicate detections and replays.
 
-Installed packages, the local SQL database, uploaded videos, generated highlights, and OCR download caches are not included. The backend also includes its own static web interface.
+The Python backend comes from the requested GitHub branch archive. The commit, archive checksum and hashes for local scoring changes are in verification/backend-source.json. The original archive file hashes are in verification/backend-files.json.
 
-## Pretrained models
+Final_footy_DB was independently created from upstream models and migrations. database/schema.sql exports the schema; verification/database-schema.json records the live comparison of all nine tables. The bundled roster seeder provides 116 teams and 3,171 players. No existing accounts or match history were copied. The original backend creates its demo account on startup.
 
-These files are included directly in Git; Git LFS is not required:
+Setup.cmd reinstalls dependencies from the bundled source, seeds rosters, exports player-picker IDs, and checks schema, source, frontend build/lint, and the live API. Setup is only marked complete after these checks pass.
 
-| File under `backend_jugaad/models/` | Use |
-| --- | --- |
-| `best.pt` | Player/referee tracking |
-| `ball_detector_best.pt` | Ball detection |
-| `final_model_80.pth` | Existing legacy goal/foul event model |
-| `video_events/checkpoint_088.pt` | E2E-Spot video event model used for goals |
+Runtime assets from the local reference include ball detection weights, the compatible E2E spotting model/configuration, and OCR caches. Their sources and hashes are in runtime-assets/manifest.json. Additional optional pitch and appearance re-identification weights were unavailable. Speech recognition may download its model on first use. No replacement AI implementation is used.
 
-The video model's source, checksum, and configuration are in `models/video_events/manifest.json` and `config.json`. Third-party code licenses are retained in `backend_jugaad/video_events/`. The optional `football_field_best.pt` pitch model was not present in the running backend and is not included. PaddleOCR may download its own recognition weights on first use, so allow internet access for that first run.
+Verification covers source integrity, schema, build/lint, and API behavior. A real-match analysis and model accuracy require separate validation. See verification/api-contract.json for the actual video test status. Original backend documentation in backend/docs refers to the upstream Flutter client; this project uses the React web frontend.
 
-## Windows setup on another laptop
+Runtime compatibility: requirements.runtime.txt retains the original requirements and pins supervision 0.25.1 because the backend uses its ByteTrack API. The launcher uses explicit IPv4 loopback to avoid this computer's hanging localhost lookup.
 
-Install Python (a version supported by the listed PyTorch and PaddlePaddle packages), SQL Server Express, Microsoft ODBC Driver 18 for SQL Server, and FFmpeg with `ffmpeg` and `ffprobe` available on PATH. SQL Server must be running and your Windows account must have permission to create/access the database. This code uses Windows integrated SQL authentication.
+Video test: the 26.2-second bundled test.mp4 completed, saved Portugal 1-0 Egypt with one Cristiano Ronaldo goal, and produced an 8.03-second highlight that played in the React app. The full run used visual analysis after commentary fell back. Commentary was then repaired with av==16.1.0 and separately transcribed the same video (42 words). See verification/video-test-summary.json. The Whisper small weights are now cached in the Desktop backend. Optional appearance re-identification weights remain unavailable; model accuracy beyond this clip is not established.
 
-Run these commands in PowerShell:
 
-```powershell
-git clone https://github.com/ayeshakaneez/footballmatchsummary.git
-cd footballmatchsummary
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r .\backend_jugaad\requirements.txt
-.\.venv\Scripts\python.exe -m pip install httpx
+## Source-only GitHub branch
 
-$env:FOOTY_SQL_SERVER = '.\SQLEXPRESS'
-$env:FOOTY_SQL_DATABASE = 'FootyJugaadLegacyDB'
-$env:FOOTY_ODBC_DRIVER = 'ODBC Driver 18 for SQL Server'
-```
+This branch contains the current React frontend at the repository root and the
+Python backend in `backend/`. It supersedes the older `frontend/` and
+`backend_jugaad/` layout on earlier branches.
 
-`httpx` is imported by the backend but is not listed separately in the existing requirements file, so it is installed explicitly above. Change the SQL server name if your installation uses a different instance.
+Included: application source, tests, roster data, SQL schema, dependency lists,
+launch/setup scripts, and source verification manifests.
+Excluded: node_modules, virtual environments, downloaded libraries, OCR caches,
+model weights, uploaded videos, generated results, database contents, diagnostics,
+and the redundant upstream archive/copy. Install dependencies using the supplied
+package-lock.json and requirements.runtime.txt. Model/runtime assets must be
+provided separately before video analysis can run.
 
-Initialize the new database tables and load the supplied team/player rosters before using the compatibility launcher:
+The existing setup verifier expects the original model and reference-media files
+listed in verification/backend-files.json. Restore those omitted assets from your
+local installation before running Setup.cmd; cloning this source-only branch
+alone does not supply a ready-to-run analysis environment. SQL Server and FFmpeg
+also need to be installed and configured on the destination machine.
 
-```powershell
-Push-Location .\backend_jugaad
-..\.venv\Scripts\python.exe -m scripts.seed_roster
-..\.venv\Scripts\python.exe -m scripts.seed_roster --report
-Pop-Location
-```
-
-This creates a fresh database using the included schema and roster files; it does not copy existing local match history or accounts. Avoid pointing it at a database you need to preserve.
-
-Start the backend from the repository root:
-
-```powershell
-.\scripts\start-backend.ps1 -Python "$PWD\.venv\Scripts\python.exe" -Database 'FootyJugaadLegacyDB' -Port 8001
-```
-
-The explicit `-Python` argument overrides the original laptop-specific default without editing code. If PowerShell blocks the script, use a process-scoped policy for this session:
-
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-```
-
-If FFmpeg is not on PATH, set these before starting the backend, using your actual installation paths:
-
-```powershell
-$env:FFMPEG_BINARY = 'C:\ffmpeg\bin\ffmpeg.exe'
-$env:FFPROBE_BINARY = 'C:\ffmpeg\bin\ffprobe.exe'
-```
-
-Open the bundled interface at http://localhost:8001, API documentation at http://localhost:8001/docs, or check http://localhost:8001/health. Startup creates the demo login `demo@footyai.com` / `password123`; this is intended for local testing.
-
-## React frontend
-
-With Node.js and npm installed, open another PowerShell terminal at the repository root:
-
-```powershell
-cd frontend
-npm ci
-npm run dev -- --host 0.0.0.0
-```
-
-Open the URL Vite prints (normally http://localhost:5173). The default backend URL uses the browser's hostname on port 8001. If the backend runs on a different machine, create `frontend/.env.local` with `VITE_API_BASE_URL=http://<backend-laptop-LAN-IP>:8001`, then restart Vite. Permit the necessary ports through the firewall on the private network. `localhost` always refers to the laptop opening the page.
-
-During the frame-detection stage, the processing screen shows `Detecting frames — X of Y` using real backend counts. The earlier video-model stage and later summary stage retain their own status messages. These counts are separate from the weighted overall progress percentage. Restart an already-running backend after updating to load the new progress fields.
-
-## Notes
-
-The original nested README contains upstream documentation that may describe older behavior; use this root README for this repository's setup. Model confidence is not a measured accuracy guarantee. Runtime speed depends on video length, hardware, OCR, and available acceleration. These setup instructions were checked against the source, but a fresh installation on your friend's laptop has not been tested.
+Latest changes include multiple-video analysis, match-clock ordering with an
+upload-order fallback, per-clip results, a combined highlight after all included
+clips finish, retry/exclude controls, and Refresh player photos during team
+confirmation. The previous-batches list is hidden on the upload page.
