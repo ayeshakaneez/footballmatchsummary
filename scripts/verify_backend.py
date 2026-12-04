@@ -22,6 +22,7 @@ REQUIRED = {
     "/api/users/login": "post",
     "/api/matches": "get",
     "/api/matches/{match_id}": "get",
+    "/api/matches/{match_id}/written-summary": "post",
     "/api/processing/submit-file": "post",
     "/api/processing/status/{job_id}": "get",
     "/api/processing/confirm-teams/{job_id}": "post",

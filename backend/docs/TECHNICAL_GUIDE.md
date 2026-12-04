@@ -2651,3 +2651,9 @@ traced by reading, not observed on a device or a live database.
 ### Refresh player photos (React)
 
 `refresh_player_samples` in `features.yaml` enables the Refresh player button on single-video and batch team confirmation. `src/components/PlayerSample.jsx` cycles through the existing `sample_images` returned by kit detection, with `sample_image` as fallback. The button appears only when multiple photos exist, preserves the entered team name, and wraps to the first photo. This matches the upstream Another player control; it does not rerun OCR or modify saved event identities. Refresh the screen after changing the switch.
+
+### Offline written summaries (React)
+
+`POST /api/matches/{match_id}/written-summary` accepts no body and returns `match_id`, `model` and `summary`. It reads the same saved match as the existing summary endpoint and closes the database session before generation. The payload contains team names, complete detected-event counts and up to twenty chronological incidents, prioritizing goals, fouls, cards and penalties. Timestamps are seconds within the upload. Missing identities are omitted or sent as null. Raw media, database IDs and file paths are excluded.
+
+The synchronous route calls the loopback Ollama chat API on port 11434 using `gemma3:4b` with a 180-second read timeout. Install/pull the model on the backend computer. Empty event lists return a fixed message. A busy generator returns 429, unavailable service or model returns 503, an inference error or invalid reply returns 502, and a timeout returns 504. A missing match returns 404. The paragraph is generated on demand and never changes saved event records.

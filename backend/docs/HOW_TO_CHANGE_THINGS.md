@@ -270,3 +270,7 @@ phone and open it to install.
 ### Refresh player photos (React)
 
 `refresh_player_samples` in `features.yaml` enables the Refresh player button on single-video and batch team confirmation. `src/components/PlayerSample.jsx` cycles through the existing `sample_images` returned by kit detection, with `sample_image` as fallback. The button appears only when multiple photos exist, preserves the entered team name, and wraps to the first photo. This matches the upstream Another player control; it does not rerun OCR or modify saved event identities. Refresh the screen after changing the switch.
+
+### Generate a written clip summary on the backend computer
+
+Install Ollama, start it, and run `ollama pull gemma3:4b` once while online. Open a saved match and use the written-summary button. The Python backend in `backend/written_summary.py` asks the local model to describe the events detected in that upload. Edit `SUMMARY_INSTRUCTIONS` there to change the writing style. Review the paragraph against the displayed events before sharing it.

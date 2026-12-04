@@ -19,15 +19,17 @@
     "commentary/mentions.py": "2e5a85de7b8c696b38d1cb3c93921fab123d7119ee4eb827b6f7f84a0b910558",
     "tests/test_event_attribution.py": "394a4a019602d253688f1ccdc21ce425afcf89580716ae20df5314056996e909",
     "backend/app.py": "ee2a7a4d3b22e74ca7645ad6f35690b8540e7d556ea0ff9c5101136101e0e3ec",
-    "backend/routers/processing.py": "6cf2ee35edfbd25de5053b9b970ba3a4c6aae6e118bfe83591a0aa28138f07ca",
+    "backend/routers/processing.py": "5c70de6958c261cf4942f132e8a2fd8d18f862731f6fa21cf7f38e0048fbe24f",
     "backend/routers/batches.py": "1497bbf855ce6a37ab56e57c13a148e4ce5e4dcae8c0a1d76f1a071aff9e7c9e",
     "batch_video.py": "a0926bcfbdb555d98a758b76d8610345c6c6546df61cd524ac944c4f1aa83468",
     "feature_flags.py": "a8348c6da65077fab51c874971f80144d4c14986ab66485ca92111897b33982e",
     "features.yaml": "bd88f8df3b7e4ccea321469a28d5706b7fd44da1805388273a6e309a4806ce48",
     "tests/test_batch_video.py": "ce395f1735743c455c2cc4032f0cba9501d15fd85c786a14428cf2dd972c2caa",
     "tests/test_batch_api.py": "70ea6aa6b17bd687f9f12ec21983baf6d606e624a11d64daba38b9b51243d26b",
-    "docs/HOW_TO_CHANGE_THINGS.md": "e2cab08c47baec64c954969f22be43c541bcb01684765f29997e8e14db933c0b",
-    "docs/TECHNICAL_GUIDE.md": "57a45de9248734fd9fa901b60c819ed64c0c8b293a2bd5f687647ea5721daca6",
-    ".gitignore": "a10ac6704dec4bc71c65ee096a49910c4244778908c9c2ca59133cc407fda9df"
+    "docs/HOW_TO_CHANGE_THINGS.md": "9e6080fcbed724103fb9de897910725a7ea0a2f029a39b102c533120b293e57c",
+    "docs/TECHNICAL_GUIDE.md": "1bf7d66f88daa9e251c038f461c0c74693cc52007e4b22647993eed3d5bd5816",
+    ".gitignore": "a10ac6704dec4bc71c65ee096a49910c4244778908c9c2ca59133cc407fda9df",
+    "backend/written_summary.py": "bfe1480e4479eed9227bbc3cb59edaef33d4751aab8c6d3554093a12ffefa7e6",
+    "tests/test_written_summary.py": "ed3dd24ea29be83a26e6f2a1aca483abf64ad838b8bb29e567d4120a8e0054d9"
   }
 }

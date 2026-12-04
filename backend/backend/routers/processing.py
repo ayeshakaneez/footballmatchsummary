@@ -28,6 +28,7 @@ from team_assigner import (
 )
 
 from .. import cleanup
+from .. import written_summary
 from ..pipeline_runtime import job_queue, model_cache
 from ..database import SessionLocal, get_db
 from ..models import Event, Match, Occurrence, Play, Player, Team, User
@@ -861,6 +862,15 @@ def get_matches(user_id: int | None = None, db: Session = Depends(get_db)):
 def _detected(occurrence_by_event: dict, event: Event, field: str):
     occurrence = occurrence_by_event.get(event.event_id)
     return getattr(occurrence, field, None) if occurrence is not None else None
+
+
+@router.post("/api/matches/{match_id}/written-summary")
+def write_match_summary(match_id: int):
+    # Release the database connection before waiting for local text generation.
+    with SessionLocal() as db:
+        saved_match = get_match_summary(match_id, db)
+    paragraph = written_summary.generate_summary(saved_match)
+    return {"match_id": match_id, "model": written_summary.MODEL, "summary": paragraph}
 
 
 @router.get("/api/matches/{match_id}")

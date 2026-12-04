@@ -7,6 +7,15 @@ if (!(Test-Path -LiteralPath $statusPath) -or !(Get-Content -LiteralPath $status
 Assert-PortFree -Port $Config.backendPort
 Assert-PortFree -Port $Config.frontendPort
 Set-FootyEnvironment
+# The optional CPU installation runs locally and can be reused across app restarts.
+$localOllama = Join-Path $env:LOCALAPPDATA 'Programs\FootyOllamaCPU\ollama.exe'
+if (Test-Path -LiteralPath $localOllama) {
+    try {
+        $null = Invoke-RestMethod 'http://127.0.0.1:11434/api/version' -TimeoutSec 2 -ErrorAction Stop
+    } catch {
+        Start-Process -FilePath $localOllama -ArgumentList 'serve' -WindowStyle Hidden
+    }
+}
 $python = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
 $logs = Join-Path $ProjectRoot 'logs'
 New-Item -ItemType Directory -Path $logs -Force | Out-Null

@@ -7,7 +7,7 @@
   "src/index.css": "fda85fffe7f006d822fb9ab4e774b9e2b8fadffa73a3806b038dc0b8456cbbeb",
   "src/main.jsx": "2b22fe12fe22f1877dd5eaa6ae768663961ae4a13bc199a380761f84baa9bd65",
   "src/models/index.js": "54481ebff029e115726520d0f91dcb0aae12e35d85bfe87aa0532a4c411aaae1",
-  "src/screens/AIMatchSummary.jsx": "831fe769c2e24468ba3b2f515593ce0e3eae2362103635457a0cf022faf3ae2f",
+  "src/screens/AIMatchSummary.jsx": "945729d3f594cbbb0b6f5df82ce2e0cd8c202f748567a3ebcf885cee450dbf0a",
   "src/screens/AIPredictionsScreen.jsx": "cf8c2e3c3a9f360375efee60399e0d7d815a570b70ebd01d497dfad0f862437f",
   "src/screens/AIProcessingScreen.css": "51a50c55fa53b5188c9e35f9f1f0615336eba0e25eab7d19c38c8b01fec3c297",
   "src/screens/AIProcessingScreen.jsx": "a1d6417ed794b3561c826643e3d9b743e951d64511d6df3513598e890091bb20",
@@ -15,7 +15,7 @@
   "src/screens/HomeScreen.jsx": "0a1fe5323efb39c169271318a73d1c165f7b8ed23c3c64e5c0e5f993094d405c",
   "src/screens/MainNavigationScreen.jsx": "bf49d0c74220a61f611fba904f16506b64544fd7d0fb08cac25e56f7c83c2a44",
   "src/screens/MatchHighlightsList.jsx": "84c7a56dc979e8cb12107ff3c576e9bd88bd4567108d2e89f48c81172d7bca4c",
-  "src/screens/MatchMedia.css": "1191ada5dae09ae2687f3423c20a056ecc6ddd191eabe47ba6ee1d46d8606754",
+  "src/screens/MatchMedia.css": "ad4b719ff223326876cc9c492d8615e4f3fc6937ec592e137a44a61a43994e5c",
   "src/screens/SignInScreen.jsx": "4603cadc5b35e4619e6ff7c10c8ca3971e969390957514dcf0c9a69a998551c1",
   "src/screens/SignUpScreen.jsx": "6d5de6d387912f903368b8f7b50536ef3e3ea2ffdc64e8288d616d3670e6da99",
   "src/screens/SplashScreen.jsx": "cd75bcf99e0ea5651d1b765b45f33a02c645700caede48c2b8556c276780174c",
@@ -37,5 +37,6 @@
   "src/screens/BatchAnalysis.jsx": "c0ba78f59677e1c5368931801227522751d34459ba6321e1bdab83aa7fe23752",
   "src/screens/BatchAnalysis.css": "27e54a7f223bc6f9fc0e61f057a78656020a87efd3036a755d2654e066c47758",
   "src/components/PlayerSample.jsx": "960e5ae4b42a849ce348d192f6335a9727ee8bee964af986935414e2759e39f7",
-  "src/hooks/usePlayerRefreshEnabled.js": "1db1e7c8b017b32776425be6228095bf35152b578e5bdb722f85da98bfa33514"
+  "src/hooks/usePlayerRefreshEnabled.js": "1db1e7c8b017b32776425be6228095bf35152b578e5bdb722f85da98bfa33514",
+  "src/components/WrittenMatchSummary.jsx": "330647e49c46f3c8daf1b8339d6e3eaea222d77985e766a9d4c7c64e4032f9f0"
 }

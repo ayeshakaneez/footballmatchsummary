@@ -51,3 +51,5 @@ Latest changes include multiple-video analysis, match-clock ordering with an
 upload-order fallback, per-clip results, a combined highlight after all included
 clips finish, retry/exclude controls, and Refresh player photos during team
 confirmation. The previous-batches list is hidden on the upload page.
+
+For the Gemma model download, setup commands and React summary screen, see the [written match summary guide](read.md).
