@@ -26,10 +26,10 @@
     "features.yaml": "bd88f8df3b7e4ccea321469a28d5706b7fd44da1805388273a6e309a4806ce48",
     "tests/test_batch_video.py": "ce395f1735743c455c2cc4032f0cba9501d15fd85c786a14428cf2dd972c2caa",
     "tests/test_batch_api.py": "70ea6aa6b17bd687f9f12ec21983baf6d606e624a11d64daba38b9b51243d26b",
-    "docs/HOW_TO_CHANGE_THINGS.md": "9e6080fcbed724103fb9de897910725a7ea0a2f029a39b102c533120b293e57c",
-    "docs/TECHNICAL_GUIDE.md": "1bf7d66f88daa9e251c038f461c0c74693cc52007e4b22647993eed3d5bd5816",
+    "docs/HOW_TO_CHANGE_THINGS.md": "57b77df2571fdea0068be0d16aa04e96f729c2c07d1d65fe468c1a523004be75",
+    "docs/TECHNICAL_GUIDE.md": "791c1f83fb329927c253c07f8bc813094669ced97e0851df19ab0e40f60fc399",
     ".gitignore": "a10ac6704dec4bc71c65ee096a49910c4244778908c9c2ca59133cc407fda9df",
-    "backend/written_summary.py": "bfe1480e4479eed9227bbc3cb59edaef33d4751aab8c6d3554093a12ffefa7e6",
-    "tests/test_written_summary.py": "ed3dd24ea29be83a26e6f2a1aca483abf64ad838b8bb29e567d4120a8e0054d9"
+    "backend/written_summary.py": "d88221c8e09dca580a580d69cb5a1a412011efb1e68c51e92c092a20f7541abf",
+    "tests/test_written_summary.py": "650b4132c3dfa71283c09d4fe40301fc8180d2decf2f6735d0ed5256229e451c"
   }
 }

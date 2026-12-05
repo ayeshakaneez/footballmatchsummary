@@ -5,7 +5,7 @@
 .summary-highlight-card video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #102213; }
 .summary-highlight-card figcaption { font-size: 14px; font-weight: 600; padding: 14px 18px; }
 
-.written-match-summary p { margin-top: 12px; line-height: 1.6; white-space: pre-line; }
+.written-match-summary p { margin-top: 12px; line-height: 1.6; }
 .written-match-summary [role="alert"] { color: #96281d; }
 .written-match-summary button { margin-top: 14px; padding: 10px 16px; border-radius: 10px; background: var(--primary); color: var(--text-primary); font-weight: 600; }
 .written-match-summary button:disabled { opacity: .6; cursor: wait; }

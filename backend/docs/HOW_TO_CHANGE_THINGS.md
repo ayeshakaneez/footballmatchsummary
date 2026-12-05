@@ -273,4 +273,4 @@ phone and open it to install.
 
 ### Generate a written clip summary on the backend computer
 
-Install Ollama, start it, and run `ollama pull gemma3:4b` once while online. Open a saved match and use the written-summary button. The Python backend in `backend/written_summary.py` asks the local model to describe the events detected in that upload. Edit `SUMMARY_INSTRUCTIONS` there to change the writing style. Review the paragraph against the displayed events before sharing it.
+Install Ollama, start it, and run `ollama pull gemma3:4b` once while online. Open a saved match and use the written-summary button. The Python backend in `backend/written_summary.py` uses the local model to write a four- or five-sentence paragraph in the style of live football commentary. It uses the saved scorer and fouler when known and closes with a takeaway from that spell of play. Edit `SUMMARY_INSTRUCTIONS` there to change the writing style. Review the recap against the displayed events before sharing it.
