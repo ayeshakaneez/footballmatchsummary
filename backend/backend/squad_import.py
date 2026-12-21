@@ -29,42 +29,57 @@ TEAM_COLUMNS = ("Club", "Country", "Team")
 
 
 def _column(ref: str) -> int:
+    """Convert Excel column letters to a list index, e.g. A1 is 0 and B1 is 1."""
     index = 0
-    for ch in re.match(r"[A-Z]+", ref).group(0):
-        index = index * 26 + ord(ch) - 64
+    letters = re.match(r"[A-Z]+", ref).group(0)
+    for letter in letters:
+        number = ord(letter) - ord("A") + 1
+        index = index * 26 + number
     return index - 1
 
 
 def read_xlsx(path: str) -> Dict[str, List[List[Optional[str]]]]:
     """Sheet name -> rows of cell text (None for empty cells)."""
+    text_tag = f"{{{_NS['m']}}}t"
+    row_tag = f"{{{_NS['m']}}}row"
+    relationship_id = f"{{{_NS['r']}}}id"
     with zipfile.ZipFile(path) as archive:
+        # Excel may store repeated words once and put their list index in each cell.
         shared: List[str] = []
         if "xl/sharedStrings.xml" in archive.namelist():
             root = ET.fromstring(archive.read("xl/sharedStrings.xml"))
             for item in root.findall("m:si", _NS):
-                shared.append("".join(t.text or "" for t in item.iter(f"{{{_NS['m']}}}t")))
+                shared.append("".join(part.text or "" for part in item.iter(text_tag)))
+
+        # Look up the XML file for each sheet in the workbook.
         workbook = ET.fromstring(archive.read("xl/workbook.xml"))
         relations = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
         targets = {rel.get("Id"): rel.get("Target") for rel in relations}
         sheets: Dict[str, List[List[Optional[str]]]] = {}
         for sheet in workbook.find("m:sheets", _NS):
-            target = targets[sheet.get(f"{{{_NS['r']}}}id")].lstrip("/")
-            target = target if target.startswith("xl/") else "xl/" + target
+            sheet_id = sheet.get(relationship_id)
+            target = targets[sheet_id].lstrip("/")
+            if not target.startswith("xl/"):
+                target = "xl/" + target
+            sheet_xml = ET.fromstring(archive.read(target))
             rows = []
-            for row in ET.fromstring(archive.read(target)).iter(f"{{{_NS['m']}}}row"):
+            for row in sheet_xml.iter(row_tag):
                 cells: Dict[int, str] = {}
                 for cell in row.findall("m:c", _NS):
-                    kind, value = cell.get("t"), cell.find("m:v", _NS)
+                    kind = cell.get("t")
+                    value = cell.find("m:v", _NS)
                     if kind == "inlineStr":
-                        text = "".join(t.text or "" for t in cell.iter(f"{{{_NS['m']}}}t"))
+                        text = "".join(part.text or "" for part in cell.iter(text_tag))
                     elif value is None:
                         continue
                     elif kind == "s":
                         text = shared[int(value.text)]
                     else:
                         text = value.text
-                    cells[_column(cell.get("r"))] = text
+                    column = _column(cell.get("r"))
+                    cells[column] = text
                 if cells:
+                    # Keep blank cells in place so later columns still line up.
                     rows.append([cells.get(i) for i in range(max(cells) + 1)])
             sheets[sheet.get("name")] = rows
     return sheets
@@ -82,43 +97,59 @@ def rosters_from_workbook(
 ) -> Tuple[List[dict], List[str]]:
     """(roster payloads, notes about rows that were skipped)."""
     payloads: Dict[str, dict] = {}
+    shirt_owners = {}
     notes: List[str] = []
     for sheet_name, rows in sheets.items():
         if not rows:
             continue
         header = [str(h or "").strip() for h in rows[0]]
-        team_col = next((header.index(c) for c in TEAM_COLUMNS if c in header), None)
+        team_col = None
+        for column_name in TEAM_COLUMNS:
+            if column_name in header:
+                team_col = header.index(column_name)
+                break
         if team_col is None or "Player" not in header or "Jersey #" not in header:
             notes.append(f"sheet {sheet_name!r}: no Club/Country, Jersey # and Player columns; skipped")
             continue
-        player_col, jersey_col = header.index("Player"), header.index("Jersey #")
+        player_col = header.index("Player")
+        jersey_col = header.index("Jersey #")
         position_col = header.index("Position") if "Position" in header else None
 
         def cell(row, index):
-            return row[index] if index is not None and index < len(row) else None
+            if index is None or index >= len(row):
+                return None
+            return row[index]
 
         for line, row in enumerate(rows[1:], start=2):
-            team, name = str(cell(row, team_col) or "").strip(), str(cell(row, player_col) or "").strip()
+            team = str(cell(row, team_col) or "").strip()
+            name = str(cell(row, player_col) or "").strip()
             jersey = _jersey(cell(row, jersey_col))
             if not team or not name:
                 continue
             if jersey is None:
                 notes.append(f"{sheet_name} row {line}: {name} ({team}) has no shirt number; skipped")
                 continue
-            payload = payloads.setdefault(team, {
-                "team_name": team,
-                "aliases": [],
-                "season": season,
-                "source": f"{source}, sheet {sheet_name}",
-                "needs_review": False,
-                "players": [],
-            })
-            taken = next((p for p in payload["players"] if p["jersey_no"] == jersey), None)
-            if taken is not None:
-                notes.append(f"{team} #{jersey}: {name} skipped, number already used by {taken['name']}")
+
+            # Two teams can both have a number 10. One team can use it only once.
+            shirt = (team, jersey)
+            if shirt in shirt_owners:
+                notes.append(f"{team} #{jersey}: {name} skipped, number already used by {shirt_owners[shirt]}")
                 continue
-            position = POSITION_CODES.get(str(cell(row, position_col) or "").strip().lower())
-            payload["players"].append({"jersey_no": jersey, "name": name, "position": position})
+            shirt_owners[shirt] = name
+
+            if team not in payloads:
+                payloads[team] = {
+                    "team_name": team,
+                    "aliases": [],
+                    "season": season,
+                    "source": f"{source}, sheet {sheet_name}",
+                    "needs_review": False,
+                    "players": [],
+                }
+            position_name = str(cell(row, position_col) or "").strip().lower()
+            position = POSITION_CODES.get(position_name)
+            payloads[team]["players"].append({"jersey_no": jersey, "name": name, "position": position})
+
     for payload in payloads.values():
         payload["players"].sort(key=lambda p: p["jersey_no"])
     return list(payloads.values()), notes

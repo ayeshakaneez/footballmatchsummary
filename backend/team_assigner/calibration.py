@@ -113,7 +113,7 @@ def crop_sharpness(crop: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_32F).var())
 
 
-def kit_color_bgr(frame: np.ndarray, bbox: Sequence[float]) -> np.ndarray | None:
+def kit_color_bgr(frame: np.ndarray, bbox: Sequence[float], *, for_confirmation: bool = False) -> np.ndarray | None:
     """Median BGR of the torso, ignoring pitch green, shadow, and blown highlights."""
     x1, y1, x2, y2 = _clamp_box(frame, bbox)
     box_width, box_height = x2 - x1, y2 - y1
@@ -146,6 +146,11 @@ def kit_color_bgr(frame: np.ndarray, bbox: Sequence[float]) -> np.ndarray | None
     in_range = (value >= MIN_VALUE) & (value <= MAX_VALUE)
 
     total = roi.shape[0] * roi.shape[1]
+    # For confirmation photos, keep the visible fabric, including bright panels
+    # and white stripes. If turf dominates, use the usual masked estimate below.
+    if for_confirmation and np.count_nonzero(not_grass) >= max(8, total * 0.25):
+        return np.median(roi[not_grass], axis=0)
+
     strict = not_grass & in_range & (saturation >= MIN_SATURATION)
     relaxed = not_grass & in_range
 
@@ -245,20 +250,39 @@ def rank_team_samples(
     # Cluster in the same weighted Lab space the match run uses to match kits
     # (team_assigner.kit_feature). Clustering raw BGR split lit and shaded
     # players of one kit while the run then compared kits on the red-green axis.
-    features = np.asarray([bgr_to_lab(color) * KIT_FEATURE_WEIGHTS for color in colors], dtype=np.float32)
+    lab = np.asarray([bgr_to_lab(color) for color in colors], dtype=np.float32)
+    features = (lab * KIT_FEATURE_WEIGHTS).astype(np.float32)
     model = KMeans(n_clusters=2, init="k-means++", n_init=10, random_state=7)
     labels = model.fit_predict(features)
     if len(set(int(label) for label in labels)) < 2:
         raise ValueError("The two team kits could not be separated in this video.")
 
-    grouped = {
-        label: [index for index, value in enumerate(labels) if int(value) == label]
-        for label in range(2)
-    }
-    if min(len(indices) for indices in grouped.values()) < min_per_cluster:
-        raise ValueError(
-            "One of the two kits was seen too few times to be identified reliably."
-        )
+    counts = np.bincount(labels, minlength=2)
+    if counts.min() < min_per_cluster:
+        # A bright referee can take an entire cluster when the two teams wear
+        # light and dark versions of a similar hue. Set the rare colour aside
+        # and see whether the remaining shirts support two distinct kits.
+        sparse_kit = "One of the two kits was seen too few times to be identified reliably."
+        players = np.flatnonzero(labels == counts.argmax())
+        if len(players) < max(min_samples, 2 * min_per_cluster):
+            raise ValueError(sparse_kit)
+        features = lab
+        if np.unique(features[players], axis=0).shape[0] < 2:
+            raise ValueError(sparse_kit)
+        recovered = model.fit_predict(features[players])
+        if np.bincount(recovered, minlength=2).min() < min_per_cluster:
+            raise ValueError(sparse_kit)
+        # Broad, overlapping shades of one shirt are poor evidence for two kits.
+        groups = [features[players[recovered == label]] for label in range(2)]
+        centers = [np.median(group, axis=0) for group in groups]
+        radii = [np.percentile(np.linalg.norm(group - center, axis=1), 75)
+                 for group, center in zip(groups, centers)]
+        if np.linalg.norm(centers[0] - centers[1]) <= sum(radii):
+            raise ValueError(sparse_kit)
+        labels.fill(-1)
+        labels[players] = recovered
+
+    grouped = [np.flatnonzero(labels == label).tolist() for label in range(2)]
 
     # A cluster's colour is the median colour of its members: a colour that
     # was actually observed, not a mean pulled between lit and shaded shirts.
@@ -277,8 +301,13 @@ def rank_team_samples(
     for label in range(2):
         center = centers_bgr[label]
         candidates = grouped[label]
+        typical_kit = np.median(features[candidates], axis=0)
+        opponent_frames = {
+            id(normalized[index].frame) for index in grouped[1 - label]
+            if normalized[index].frame is not None
+        }
         distances = {
-            index: float(np.linalg.norm(features[index] - model.cluster_centers_[label]))
+            index: float(np.linalg.norm(features[index] - typical_kit))
             for index in candidates
         }
         # Stay reasonably near the cluster centre, then prefer the crop that
@@ -289,7 +318,8 @@ def rank_team_samples(
         ordered = sorted(
             pool,
             key=lambda index: (
-                -normalized[index].presentation_score,
+                id(normalized[index].frame) not in opponent_frames,
+                -normalized[index].presentation_score / (1.0 + distances[index]),
                 distances[index],
             ),
         )

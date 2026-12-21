@@ -43,6 +43,9 @@ def prepare_backend():
     manifest.update(record.get("localFileHashes", {}))
     for name, digest in manifest.items():
         path = checkout / name
+        # Users edit feature switches between analyses. Only the code is immutable.
+        if name == "features.yaml" and path.is_file():
+            continue
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise RuntimeError(f"Backend file differs from the project manifest: {name}")
     require_database_configuration((checkout / "backend/database.py").read_text(encoding="utf-8-sig"))

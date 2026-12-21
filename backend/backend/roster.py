@@ -17,10 +17,10 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from .models import Player, Team, TeamAlias
+from .models import Player, Team
 from .team_naming import normalise_team_name
 
 ROSTER_DIR = Path(__file__).resolve().parent.parent / "data" / "rosters"
@@ -77,7 +77,10 @@ def find_team(db: Session, name: str) -> Team | None:
     if not name:
         return None
 
-    team = db.scalar(select(Team).where(func.lower(Team.team_name) == name.lower()))
+    # Map these SQL results back to Team objects so changes to their fields
+    # are saved by the caller's session.
+    by_name = text("SELECT * FROM teams WHERE LOWER(team_name) = :name")
+    team = db.scalar(select(Team).from_statement(by_name), {"name": name.lower()})
     if team is not None:
         return team
 
@@ -85,11 +88,18 @@ def find_team(db: Session, name: str) -> Team | None:
     if not key:
         return None
 
-    alias = db.scalar(select(TeamAlias).where(TeamAlias.alias == key))
-    if alias is not None:
-        return alias.team
+    by_alias = text("""
+        SELECT teams.*
+        FROM teams
+        JOIN team_aliases ON team_aliases.team_id = teams.team_id
+        WHERE team_aliases.alias = :alias
+    """)
+    team = db.scalar(select(Team).from_statement(by_alias), {"alias": key})
+    if team is not None:
+        return team
 
-    for candidate in db.scalars(select(Team)).all():
+    all_teams = text("SELECT * FROM teams")
+    for candidate in db.scalars(select(Team).from_statement(all_teams)):
         if normalise_team_name(candidate.team_name) == key:
             return candidate
     return None
@@ -106,13 +116,27 @@ def add_alias(db: Session, team: Team, raw_alias: str) -> bool:
     if not key:
         return False
 
-    existing = db.scalar(select(TeamAlias).where(TeamAlias.alias == key))
+    # A text query does not trigger the session's normal ORM autoflush.
+    if db.autoflush:
+        db.flush()
+    existing = db.execute(
+        text("SELECT alias_id FROM team_aliases WHERE alias = :alias"),
+        {"alias": key},
+    ).scalar()
     if existing is not None:
         return False
 
-    db.add(TeamAlias(alias=key, team_id=team.team_id))
-    db.flush()
+    db.execute(text("""
+        INSERT INTO team_aliases (alias, team_id) VALUES (:alias, :team_id)
+    """), {"alias": key, "team_id": team.team_id})
     return True
+
+
+def _insert_team(db, name, color=None):
+    db.execute(text("""
+        INSERT INTO teams (team_name, primary_color) VALUES (:name, :color)
+    """), {"name": name, "color": color})
+    return find_team(db, name)
 
 
 def resolve_team(db: Session, name: str, color: str | None = None) -> Team:
@@ -124,13 +148,24 @@ def resolve_team(db: Session, name: str, color: str | None = None) -> Team:
     """
     team = find_team(db, name)
     if team is None:
-        team = Team(team_name=name, primary_color=color)
-        db.add(team)
-        db.flush()
+        team = _insert_team(db, name, color)
         add_alias(db, team, name)
     elif color:
-        team.primary_color = color
+        db.execute(text("UPDATE teams SET primary_color = :color WHERE team_id = :id"),
+                   {"color": color, "id": team.team_id})
+        db.expire(team, ["primary_color"])
     return team
+
+
+def get_roster_player(db: Session, team_id: int, jersey_no: int) -> Player | None:
+    by_shirt = text("""
+        SELECT * FROM players
+        WHERE team_id = :team_id AND jersey_no = :jersey_no
+    """)
+    return db.scalar(
+        select(Player).from_statement(by_shirt),
+        {"team_id": team_id, "jersey_no": jersey_no},
+    )
 
 
 def _seed_player(db: Session, team: Team, entry: dict, stats: SeedStats, dry_run: bool) -> None:
@@ -142,20 +177,24 @@ def _seed_player(db: Session, team: Team, entry: dict, stats: SeedStats, dry_run
 
     jersey_no = int(jersey_no)
     position = (entry.get("position") or "").strip().upper() or None
-    player = db.scalar(
-        select(Player).where(Player.team_id == team.team_id, Player.jersey_no == jersey_no)
-    )
+    player = get_roster_player(db, team.team_id, jersey_no)
 
     if player is None:
         stats.players_inserted += 1
         if not dry_run:
-            db.add(Player(team_id=team.team_id, jersey_no=jersey_no, name=name, position=position))
+            db.execute(text("""
+                INSERT INTO players (team_id, jersey_no, name, position)
+                VALUES (:team_id, :jersey_no, :name, :position)
+            """), {"team_id": team.team_id, "jersey_no": jersey_no,
+                   "name": name, "position": position})
         return
 
     if position and player.position != position:
         stats.positions_set += 1
         if not dry_run:
-            player.position = position
+            db.execute(text("UPDATE players SET position = :position WHERE player_id = :id"),
+                       {"position": position, "id": player.player_id})
+            db.expire(player, ["position"])
 
     if player.name is None:
         # An empty slot the pipeline created when it read this number off a
@@ -163,15 +202,15 @@ def _seed_player(db: Session, team: Team, entry: dict, stats: SeedStats, dry_run
         # a second row - the (team_id, jersey_no) constraint would reject that
         # anyway, and occurrences already pointing at it gain a name for free.
         stats.players_named += 1
-        if not dry_run:
-            player.name = name
     elif player.name != name:
         stats.players_renamed += 1
         stats.notes.append(f"#{jersey_no} {team.team_name}: {player.name!r} -> {name!r}")
-        if not dry_run:
-            player.name = name
     else:
         stats.players_unchanged += 1
+    if not dry_run and player.name != name:
+        db.execute(text("UPDATE players SET name = :name WHERE player_id = :id"),
+                   {"name": name, "id": player.player_id})
+        db.expire(player, ["name"])
 
 
 def seed_roster(db: Session, payload: dict, dry_run: bool = False) -> SeedStats:
@@ -185,9 +224,7 @@ def seed_roster(db: Session, payload: dict, dry_run: bool = False) -> SeedStats:
     team = find_team(db, team_name)
     if team is None:
         stats.teams_created += 1
-        team = Team(team_name=team_name)
-        db.add(team)
-        db.flush()
+        team = _insert_team(db, team_name)
     else:
         stats.teams_matched += 1
 
@@ -205,7 +242,9 @@ def seed_roster(db: Session, payload: dict, dry_run: bool = False) -> SeedStats:
             if team.short_code is None:
                 stats.codes_set += 1
                 if not dry_run:
-                    team.short_code = short_code
+                    db.execute(text("UPDATE teams SET short_code = :code WHERE team_id = :id"),
+                               {"code": short_code, "id": team.team_id})
+                    db.expire(team, ["short_code"])
             elif team.short_code != short_code:
                 stats.notes.append(
                     f"{team_name}: stored short_code {team.short_code!r} kept; file says {short_code!r}"

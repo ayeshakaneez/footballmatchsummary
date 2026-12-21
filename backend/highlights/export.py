@@ -1,5 +1,6 @@
 """Write the planned highlight clips and, optionally, the match reel."""
 
+import logging
 import os
 from typing import Iterable, List, Optional, Sequence
 
@@ -9,6 +10,7 @@ from .encoder import concat_clips, cut_clip, ffmpeg_binary, open_mp4_writer, pro
 from .segments import ClipPlan, plan_clips
 
 REEL_FILE_NAME = "reel.mp4"
+EVENT_REEL_FILES = {"goal": "goals.mp4", "foul": "fouls.mp4"}
 
 
 def _cut_with_opencv(video_path: str, plan: ClipPlan, destination: str, fps: float) -> bool:
@@ -51,6 +53,7 @@ def export_highlights(
     boundaries: Iterable = (),
     total_frames: int = 0,
     reel: bool = True,
+    separate_goal_foul_reels: bool = False,
 ) -> dict:
     """Cut one clip per merged passage of play and annotate its events.
 
@@ -132,6 +135,20 @@ def export_highlights(
                 ),
                 "size_bytes": os.path.getsize(reel_path),
             }
+
+    # A shared clip belongs in each matching reel, only once per reel.
+    if separate_goal_foul_reels and reel and info is not None:
+        for event_type, filename in EVENT_REEL_FILES.items():
+            paths = []
+            for clip in summary["clips"]:
+                if event_type in clip["event_types"]:
+                    paths.append(clip["path"])
+            if paths:
+                try:
+                    concat_clips(paths, os.path.join(clip_dir, filename))
+                except OSError as error:
+                    logging.warning("Using individual %s highlights: %s", event_type, error)
+
     return summary
 
 

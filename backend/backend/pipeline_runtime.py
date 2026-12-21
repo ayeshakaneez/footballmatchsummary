@@ -1,4 +1,4 @@
-"""Process-wide heavy resources and serialized CV job execution."""
+"""Run video jobs one at a time and reuse loaded models across uploads."""
 
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -8,6 +8,7 @@ from typing import Callable
 
 class SerialJobQueue:
     def __init__(self) -> None:
+        # A single worker starts the next video when the current job finishes.
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="footy-cv")
 
     def submit(self, function: Callable, *args, **kwargs) -> Future:
@@ -15,6 +16,8 @@ class SerialJobQueue:
 
 
 class ModelCache:
+    """Load each model on its first request. The lock prevents duplicate loads."""
+
     def __init__(self) -> None:
         self._lock = Lock()
         self._models: dict[str, object] = {}
@@ -71,14 +74,16 @@ class ModelCache:
 
     def paddle_ocr(self):
         with self._lock:
-            if self._ocr is None and not self._ocr_attempted:
-                self._ocr_attempted = True
-                from scorer_identifier import JerseyReader
+            if self._ocr is not None or self._ocr_attempted:
+                return self._ocr
 
-                reader = JerseyReader(debug_dir=None)
-                if not reader._ensure_engine():
-                    return None
-                self._ocr = reader.engine
+            self._ocr_attempted = True
+            from scorer_identifier import JerseyReader
+
+            reader = JerseyReader(debug_dir=None)
+            if not reader._ensure_engine():
+                return None
+            self._ocr = reader.engine
             return self._ocr
 
 

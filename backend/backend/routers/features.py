@@ -1,4 +1,4 @@
-"""Feature switches (features.yaml) for the phone app."""
+"""Feature switches shared by the app and backend."""
 
 from fastapi import APIRouter
 
@@ -9,18 +9,18 @@ router = APIRouter(prefix="/api/features", tags=["features"])
 
 @router.get("")
 def list_features():
-    """The switches as they are in features.yaml right now.
-
-    The app reads ``visible_event_types`` to decide which event types it lists
-    on the match summary and the highlights page; ``features`` carries every
-    switch with its label, description and rebuild note. The file is read on
-    every call, so an edit shows up without restarting the server.
-    """
+    """Read features.yaml on each request so edits take effect without a restart."""
     details, warnings = load_feature_details()
-    flags = {item["key"]: item["enabled"] for item in details}
+    # A screen can check flags["detect_goals"] without looking through all the labels.
+    flags = {}
+    for feature in details:
+        name = feature["key"]
+        flags[name] = feature["enabled"]
+
+    event_types = visible_event_types(flags)
     return {
         "features": details,
         "flags": flags,
-        "visible_event_types": visible_event_types(flags),
+        "visible_event_types": event_types,
         "warnings": warnings,
     }

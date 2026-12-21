@@ -32,7 +32,7 @@ _DIGITISH = "0123456789OoDQIl|iSsBZz"
 _CLOCK = re.compile(r"^\+?\d{1,3}[:.']\d{2}$|^\d{1,3}'$|^\+\d{1,2}'?$")
 _LEADING_CLOCK = re.compile(r"^\+?\d{1,3}[:.]\d{2}\s*")
 _ONE_LINE = re.compile(
-    r"^([A-Z]{3})\s*([" + re.escape(_DIGITISH) + r"]{1,2})\s*[-–:|]?\s*("
+    r"^([A-Z]{3})\s*([" + re.escape(_DIGITISH) + r"]{1,2})\s*[-–:.·：|]?\s*("
     + r"[" + re.escape(_DIGITISH) + r"]{1,2})\s*([A-Z]{3})$"
 )
 MAX_SCORE = 20
@@ -207,6 +207,30 @@ def parse_tokens(
         reading = parse_one_line(token, expected)
         if reading is not None:
             return reading
+
+    # A horizontal score bug can be split differently on successive frames:
+    # "ARG", "1.0", "FRA" or "ARG1", "0 FRA". Reconstruct only a compact
+    # row bracketed by the two known teams. Clocks and captions stay outside.
+    if expected:
+        for left in tokens:
+            if left.text.strip().upper()[:3] not in expected:
+                continue
+            height = left.box[3] - left.box[1]
+            row = sorted((item for item in tokens if item.cx >= left.cx
+                          and abs(item.cy - left.cy) <= height * 0.65), key=lambda item: item.cx)
+            for stop, right in enumerate(row[1:5], start=2):
+                if right.box[0] - row[stop - 2].box[2] > height * 4:
+                    break
+                if right.text.strip().upper()[-3:] not in expected:
+                    continue
+                pieces = row[:stop]
+                if any(_CLOCK.fullmatch(t.text.strip().replace("：", ":")) for t in pieces):
+                    continue
+                merged = Token(" ".join(item.text for item in pieces),
+                               min(item.confidence for item in pieces), _union([item.box for item in pieces]))
+                reading = parse_one_line(merged, expected)
+                if reading is not None:
+                    return reading
 
     codes: dict = {}
     used = set()

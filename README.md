@@ -1,22 +1,26 @@
 # Final Footy AI
 
+[Follow each feature from a React screen to its Python API and SQL query.](backend/docs/HOW_TO_CHANGE_THINGS.md#trace-a-feature-in-the-react-web-app)
+
 Open Final_Footy_Ai.code-workspace in VS Code. Double-click Start.cmd to run the React JS frontend and the original Python/FastAPI backend.
 
 Frontend: http://127.0.0.1:5173
 Backend API: http://127.0.0.1:8001/docs
 SQL Server: .\SQLEXPRESS (Windows authentication)
 Database: Final_footy_DB
-Demo login supplied by the backend: demo@footyai.com / password123
+Use Sign Up to create an account on a new installation.
 
-The reference screens, CSS, assets, colors and typography are retained. Home has a Tools button for URL video analysis, team search, feature settings, and adding/removing player reference images. Team confirmation suggests roster names. Summaries now show every backend event type, participants, assists, pass statistics, shots on target and highlight reels when available.
+Open **Home → Player photos** beside Quick Actions to manage player reference images. Each visit loads the current database roster through `GET /api/players/roster`. Select a player by team, shirt number and name, or enter a player ID. The `player_reference_images` switch in `backend/features.yaml` controls this screen.
 
 The React score card shows goals detected in the uploaded video. Both teams start at zero. If the broadcast goes from 4–0 to 5–0 with one detected goal, the clip score is 1–0. The backend uses the broadcast graphic to help identify and confirm goals, then saves the per-team count after merging duplicate detections and replays.
 
 The Python backend comes from the requested GitHub branch archive. The commit, archive checksum and hashes for local scoring changes are in verification/backend-source.json. The original archive file hashes are in verification/backend-files.json.
 
-Final_footy_DB was independently created from upstream models and migrations. database/schema.sql exports the schema; verification/database-schema.json records the live comparison of all nine tables. The bundled roster seeder provides 116 teams and 3,171 players. No existing accounts or match history were copied. The original backend creates its demo account on startup.
+Final_footy_DB was independently created from upstream models and migrations. database/schema.sql exports the schema. Setup records its comparison in verification/database-schema.json. The bundled roster seeder provides 116 teams and 3,171 players. No existing accounts or match history were copied.
 
-Setup.cmd reinstalls dependencies from the bundled source, seeds rosters, exports player-picker IDs, and checks schema, source, frontend build/lint, and the live API. Setup is only marked complete after these checks pass.
+Sign in after enabling `favorite_matches_backend` in backend/features.yaml. It saves favorites per account in SQL Server. Turn it off and leave `favorite_matches` on to return to the separate browser list. The backend creates the favorites and login session tables at startup.
+
+Setup.cmd reinstalls dependencies from the bundled source, seeds the database roster, and checks the schema, source, frontend build, lint and live API. Setup is only marked complete after these checks pass.
 
 Runtime assets from the local reference include ball detection weights, the compatible E2E spotting model/configuration, and OCR caches. Their sources and hashes are in runtime-assets/manifest.json. Additional optional pitch and appearance re-identification weights were unavailable. Speech recognition may download its model on first use. No replacement AI implementation is used.
 

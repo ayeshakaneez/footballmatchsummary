@@ -1,68 +1,134 @@
+"""Account routes. FastAPI checks the request body and supplies a database session."""
+
 import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import text
+from sqlalchemy.engine import Row
 from sqlalchemy.orm import Session
 
+from feature_flags import load_features
 from ..database import get_db
-from ..models import User, UserLog
+from ..favorite_sessions import GUEST_EMAIL, GUEST_NAME, session_hash, start_session
+from ..models import utc_now
+from ..sql_queries import insert_id
 from ..schemas import AuthResponse, LoginRequest, RegisterRequest, UserResponse
 
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
 
-def _user_response(user: User) -> UserResponse:
+def _user_response(user: Row) -> UserResponse:
+    # Only these three fields can leave the server. Keep the password hash private.
     return UserResponse(userId=user.user_id, username=user.username, email=user.email)
 
 
-@router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def _log_action(db, user_id, action, request):
+    """Save the action in the same transaction as the login or registration."""
+    insert_log = text("""
+        INSERT INTO user_logs (user_id, action, [timestamp], ip_address)
+        VALUES (:user_id, :action, :timestamp, :ip_address)
+    """)
+    ip_address = None
+    if request.client:
+        ip_address = request.client.host
+
+    parameters = {
+        "user_id": user_id,
+        "action": action,
+        "timestamp": utc_now(),
+        "ip_address": ip_address,
+    }
+    db.execute(insert_log, parameters)
+
+
+@router.post(
+    "/register",
+    response_model=AuthResponse,
+    response_model_exclude_none=True,
+    status_code=status.HTTP_201_CREATED,
+)
 def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)):
     email = payload.email.lower().strip()
     username = payload.username.strip()
-    duplicate = db.scalar(
-        select(User).where(
-            (func.lower(User.email) == email) | (func.lower(User.username) == username.lower())
-        )
-    )
-    if duplicate:
+    if email == GUEST_EMAIL or username.lower() == GUEST_NAME.lower():
+        raise HTTPException(status_code=409, detail="This name or email is reserved for guest favorites.")
+
+    # Compare names without case differences, but save the spelling the user entered.
+    find_duplicate = text("""
+        SELECT user_id
+        FROM users
+        WHERE LOWER(email) = :email OR LOWER(username) = :username
+    """)
+    search = {"email": email, "username": username.lower()}
+    result = db.execute(find_duplicate, search)
+    duplicate = result.first()
+    if duplicate is not None:
         raise HTTPException(status_code=409, detail="Email or username is already registered.")
 
-    password_hash = bcrypt.hashpw(payload.password.encode("utf-8"), bcrypt.gensalt()).decode()
-    user = User(username=username, email=email, password_hash=password_hash)
-    db.add(user)
-    db.flush()
-    db.add(
-        UserLog(
-            user_id=user.user_id,
-            action="register",
-            ip_address=request.client.host if request.client else None,
-        )
-    )
+    password_bytes = payload.password.encode("utf-8")
+    salt = bcrypt.gensalt()
+    password_hash = bcrypt.hashpw(password_bytes, salt).decode()
+
+    # Match the names in this dictionary to the SQL placeholders below.
+    new_user = {
+        "username": username,
+        "email": email,
+        "password_hash": password_hash,
+    }
+    insert_user = """
+        INSERT INTO users (username, email, password_hash)
+        OUTPUT INSERTED.user_id
+        VALUES (:username, :email, :password_hash)
+    """
+    user_id = insert_id(db, insert_user, new_user)
+    _log_action(db, user_id, "register", request)
     db.commit()
-    db.refresh(user)
-    return AuthResponse(success=True, message="Account created successfully.", user=_user_response(user))
+
+    registered_user = UserResponse(userId=user_id, username=username, email=email)
+    return AuthResponse(success=True, message="Account created successfully.", user=registered_user)
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post("/login", response_model=AuthResponse, response_model_exclude_none=True)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(func.lower(User.email) == payload.email.lower().strip()))
-    valid = user and bcrypt.checkpw(payload.password.encode("utf-8"), user.password_hash.encode())
-    if not valid:
+    # 1. FastAPI checked the form against LoginRequest. Look up the email.
+    email = payload.email.lower().strip()
+    find_user = text("""
+        SELECT user_id, username, email, password_hash
+        FROM users
+        WHERE LOWER(email) = :email
+    """)
+    result = db.execute(find_user, {"email": email})
+    user = result.first()
+
+    # 2. Check the password. Both failures use the same message to protect account details.
+    if user is None or email == GUEST_EMAIL:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
-    db.add(
-        UserLog(
-            user_id=user.user_id,
-            action="login",
-            ip_address=request.client.host if request.client else None,
-        )
-    )
+
+    entered_password = payload.password.encode("utf-8")
+    stored_hash = user.password_hash.encode()
+    password_matches = bcrypt.checkpw(entered_password, stored_hash)
+    if not password_matches:
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    # 3. Record the login and start a session if favorites use the database.
+    _log_action(db, user.user_id, "login", request)
+    flags = load_features(log=False)
+    token = None
+    if flags["favorite_matches_backend"]:
+        token = start_session(db, user.user_id)
     db.commit()
-    return AuthResponse(success=True, message="Login successful.", user=_user_response(user))
+
+    return AuthResponse(
+        success=True,
+        message="Login successful.",
+        user=_user_response(user),
+        favoriteToken=token,
+    )
 
 
-@router.get("/{user_id}", response_model=UserResponse)
-def get_user(user_id: int, db: Session = Depends(get_db)):
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found.")
-    return _user_response(user)
+@router.post("/logout", status_code=204)
+def logout(token_hash: str = Depends(session_hash), db: Session = Depends(get_db)):
+    # End this browser's session only. The saved favorites stay in SQL.
+    query = text("DELETE FROM favorite_sessions WHERE token_hash = :token_hash")
+    db.execute(query, {"token_hash": token_hash})
+    db.commit()

@@ -35,6 +35,7 @@ class PipelineConfig:
     detect_penalties: bool = True
     read_scoreboard: bool = True
     highlight_clips: bool = True
+    separate_goal_foul_reels: bool = False
     # Who to name. Off = the event is kept but its players stay unnamed (and,
     # for passes, no shirt reading or identity work is spent on them).
     name_goal_scorer: bool = True
@@ -68,7 +69,7 @@ class PipelineConfig:
         ``features`` defaults to the file as it is now, read per job, so an
         edit applies to the next analysis without restarting the server.
         """
-        from feature_flags import load_features, visible_event_types
+        from feature_flags import load_features, separate_reels_enabled, visible_event_types
 
         flags = dict(features) if features is not None else load_features()
         on = lambda key: bool(flags.get(key, False))  # noqa: E731
@@ -89,6 +90,7 @@ class PipelineConfig:
             use_spotting=on("action_spotting"),
             read_scoreboard=on("read_scoreboard"),
             highlight_clips=on("highlight_clips"),
+            separate_goal_foul_reels=separate_reels_enabled(flags),
             name_goal_scorer=on("goal_scorer_name"),
             name_assister=on("assister_name"),
             name_pass_players=on("detect_passes") and on("passer_name"),

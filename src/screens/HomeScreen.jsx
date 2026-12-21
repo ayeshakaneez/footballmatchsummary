@@ -1,39 +1,207 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
 import { fetchAllMatches } from '../services/api';
-import { isEventVisible, unassignedGoalNotice } from '../services/eventVisibility';
-import ClipScore from '../components/ClipScore';
+import { countGoalsAndFouls, goalOrFoulDetails, isEventVisible, unassignedGoalNotice } from '../services/eventVisibility';
+import { ClipScore, FouledPlayer, MatchActions, MatchHistoryLinks } from '../components/MatchCard';
+import useFavorites from '../services/favorites';
 
-const HomeScreen = () => {
+// Edit here to show more or fewer matches and events on Home.
+const recentMatchLimit = 5;
+const eventsPerCard = 4;
+
+export default function HomeScreen() {
   const navigate = useNavigate();
+  const flags = useOutletContext();
+  const favorites = useFavorites(flags);
+  const showPerformance = flags.player_performance || flags.team_performance;
+  const hasHighlights = flags.all_match_highlights || flags.master_highlights;
+  const showHighlights = flags.home_highlights && hasHighlights;
+  let actionCount = 2; // Upload Match and AI Analysis
+  if (showPerformance) actionCount++;
+  if (showHighlights) actionCount++;
+  let actionsClass = 'home-quick-actions';
+  if (actionCount === 3) actionsClass += ' three-actions';
+
   const [recentMatches, setRecentMatches] = useState([]);
   const [loadingMatches, setLoadingMatches] = useState(true);
 
-
   useEffect(() => {
-    const loadRecentMatches = async () => {
-    try {
-      const data = await fetchAllMatches();
-      setRecentMatches(data || []);
-    } catch (error) {
-      console.error('Error loading recent matches:', error);
-      setRecentMatches([]);
-    } finally {
-      setLoadingMatches(false);
+    async function loadRecentMatches() {
+      try {
+        const matches = await fetchAllMatches();
+        setRecentMatches(matches || []);
+      } catch (error) {
+        console.error('Error loading recent matches:', error);
+        setRecentMatches([]);
+      } finally {
+        setLoadingMatches(false);
+      }
     }
-    };
     loadRecentMatches();
   }, []);
 
-  const getEventIcon = (eventType) => {
-    const t = (eventType || '').toLowerCase();
-    if (t.includes('goal')) return { color: AppColors.primary, label: '⚽' };
-    if (t.includes('foul')) return { color: '#FFC107', label: '🟨' };
-    return { color: '#9e9e9e', label: '📌' };
-  };
+  function removeCard(deletedMatch) {
+    setRecentMatches(matches => matches.filter(match => match !== deletedMatch));
+    favorites.forgetDeleted(deletedMatch);
+  }
 
-  const renderHeader = () => (
+  function openMatch(match) {
+    if (match.batchId) {
+      navigate('/summary/batch/' + encodeURIComponent(match.batchId));
+    } else {
+      // Older saved matches use M_id.
+      const matchId = match.matchId || match.M_id;
+      navigate('/summary', { state: { matchId } });
+    }
+  }
+
+  function recentMatchCards() {
+    if (loadingMatches) {
+      return (
+        <div style={styles.emptyState}>
+          <p style={styles.emptyTitle}>Loading matches...</p>
+        </div>
+      );
+    }
+    if (recentMatches.length === 0) {
+      return (
+        <div style={styles.emptyState}>
+          <p style={styles.emptyTitle}>No recent matches</p>
+          <p style={styles.emptySubtitle}>Upload a match to get started</p>
+        </div>
+      );
+    }
+    return recentMatches.slice(0, recentMatchLimit).map(renderMatch);
+  }
+
+  // One line under EVENTS on a recent match card.
+  function renderEvent(event, index, occurrences) {
+    const eventType = event.eventType || event.Event_type || event.event || event.type || '';
+    const details = goalOrFoulDetails(event, occurrences);
+    let eventName = event.eventName || event.Event_name || eventType.replace(/_/g, ' ');
+    let description = event.description || event.Description;
+    if (details) {
+      eventName = details.label || eventName;
+      description = details.player + ' · ' + details.team;
+    }
+    return (
+      <div key={event.eventId || event.E_id || index} style={styles.eventItem}>
+        <div style={styles.eventContent}>
+          <span style={styles.eventName}>{eventName}</span>
+          {description && (
+            <span style={styles.eventDesc}>{description}</span>
+          )}
+          <FouledPlayer player={details?.fouledPlayer} />
+        </div>
+      </div>
+    );
+  }
+
+  // One complete card. The key identifies it and onClick opens it.
+  function renderMatch(match) {
+    const teams = match.teams || [];
+    const plays = match.play || [];
+    const events = (match.events || []).filter(isEventVisible);
+    const teamA = teams[0]?.teamName || teams[0]?.T_name || 'Team A';
+    const teamB = teams[1]?.teamName || teams[1]?.T_name || 'Team B';
+    const scoreA = plays[0]?.score ?? 0;
+    const scoreB = plays[1]?.score ?? 0;
+    const previewEvents = events.slice(0, eventsPerCard);
+    const remainingEvents = events.length - previewEvents.length;
+    const { goalCount, foulCount } = countGoalsAndFouls(events);
+    const matchId = match.matchId || match.M_id;
+    const matchDate = match.matchDate || match.M_date || 'Recent';
+
+    return (
+      <div
+        key={match.batchId || matchId}
+        style={styles.matchCard}
+        onClick={() => openMatch(match)}
+      >
+        {/* Match Header */}
+        <div style={styles.matchCardHeader}>
+          <div style={styles.matchBadge}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2">
+              <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
+            </svg>
+            <span style={styles.matchBadgeText}>AI Analyzed</span>
+          </div>
+          <div className="match-card-actions">
+            <span style={styles.matchDate}>{matchDate}</span>
+            <MatchActions
+              match={match}
+              favorites={favorites}
+              allowDelete={flags.delete_match}
+              onDeleted={removeCard}
+            />
+          </div>
+        </div>
+
+        {/* Teams + Score */}
+        <div style={styles.matchTeamsRow}>
+          <div style={styles.matchTeam}>
+            <div style={styles.teamCircle}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              </svg>
+            </div>
+            <span style={styles.matchTeamName}>{teamA}</span>
+          </div>
+          <div style={styles.matchScore}>
+            <ClipScore notice={unassignedGoalNotice(match)}>
+              <span style={styles.matchScoreNum}>{scoreA}</span>
+              <span style={styles.matchScoreDash}>–</span>
+              <span style={styles.matchScoreNum}>{scoreB}</span>
+            </ClipScore>
+          </div>
+          <div style={styles.matchTeam}>
+            <div style={{ ...styles.teamCircle, opacity: 0.5 }}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9e9e9e" strokeWidth="2">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              </svg>
+            </div>
+            <span style={styles.matchTeamName}>{teamB}</span>
+          </div>
+        </div>
+
+        {/* Stats Chips */}
+        {events.length > 0 && (
+          <div style={styles.statsChipsRow}>
+            {goalCount > 0 && (
+              <div style={styles.statsChip}>
+                <span style={styles.statsChipText}>{goalCount} Goal{goalCount > 1 ? 's' : ''}</span>
+              </div>
+            )}
+            {foulCount > 0 && (
+              <div style={{ ...styles.statsChip, backgroundColor: '#FFF8E1', borderColor: '#FFC10733' }}>
+                <span style={{ ...styles.statsChipText, color: '#F57F17' }}>{foulCount} Foul{foulCount > 1 ? 's' : ''}</span>
+              </div>
+            )}
+            <div style={{ ...styles.statsChip, backgroundColor: '#f5f5f5', borderColor: '#e0e0e0' }}>
+              <span style={{ ...styles.statsChipText, color: '#757575' }}>{events.length} Total</span>
+            </div>
+          </div>
+        )}
+
+        {/* Event Timeline */}
+        {events.length > 0 && (
+          <div style={styles.eventTimeline}>
+            <p style={styles.eventTimelineTitle}>EVENTS</p>
+            {previewEvents.map((event, index) => renderEvent(event, index, match.occurBy))}
+            {remainingEvents > 0 && (
+              <p style={styles.moreEvents}>+{remainingEvents} more events</p>
+            )}
+          </div>
+        )}
+
+        {/* Link to the full match */}
+        <MatchHistoryLinks match={match} />
+      </div>
+    );
+  }
+
+  const header = (
     <div style={styles.header}>
       <div style={styles.headerRow}>
         <div style={styles.headerColumn}>
@@ -61,193 +229,87 @@ const HomeScreen = () => {
     </div>
   );
 
-  const renderQuickActions = () => (
-    <div style={styles.quickActions}>
-      <p style={styles.sectionTitle}>Quick Actions</p>
-      <div style={styles.actionRow}>
-        <div style={{ ...styles.actionCard, flex: 1 }} onClick={() => navigate('/upload')}>
-          <div style={{ ...styles.actionIcon, backgroundColor: `${AppColors.primary}1A` }}>
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2">
+  // Edit here to add a Home button beside Upload and Performance.
+  const quickActions = (
+    <section className="home-actions-section" aria-labelledby="home-actions-title">
+      <div className="home-recent-heading">
+        <h2 id="home-actions-title">Quick Actions</h2>
+        {flags.player_reference_images && (
+          <Link style={styles.seeAll} to="/player-photos">Player photos</Link>
+        )}
+      </div>
+      <div className={actionsClass}>
+        <Link className="home-quick-action" to="/upload">
+          <span className="home-quick-action-icon">
+            <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="17 8 12 3 7 8"></polyline>
               <line x1="12" y1="3" x2="12" y2="15"></line>
             </svg>
-          </div>
-          <p style={styles.actionLabel}>Upload Match</p>
-        </div>
-        <div style={{ ...styles.actionCard, flex: 1 }} onClick={() => navigate('/highlights')}>
-          <div style={{ ...styles.actionIcon, backgroundColor: 'rgba(33, 150, 243, 0.1)' }}>
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#2196F3" strokeWidth="2">
-              <circle cx="12" cy="12" r="10"></circle>
-              <polygon points="10 8 16 12 10 16 10 8"></polygon>
+          </span>
+          <span>Upload Match</span>
+        </Link>
+        <Link className="home-quick-action" to="/predictions">
+          <span className="home-quick-action-icon home-quick-action-analysis">
+            <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#9C27B0" strokeWidth="2">
+              <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
             </svg>
-          </div>
-          <p style={styles.actionLabel}>Highlights</p>
-        </div>
+          </span>
+          <span>AI Analysis</span>
+        </Link>
+        {showPerformance && (
+          <Link className="home-quick-action" to="/performance">
+            <span className="home-quick-action-icon home-performance-icon">
+              <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M3 3v18h18 M8 16v-4 M13 16V5 M18 16V9" />
+              </svg>
+            </span>
+            <span>Performance</span>
+          </Link>
+        )}
+        {showHighlights && (
+          <Link className="home-quick-action" to="/highlights">
+            <span className="home-quick-action-icon home-highlights-icon">
+              <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="10" />
+                <polygon points="10 8 16 12 10 16 10 8" />
+              </svg>
+            </span>
+            <span>Highlights</span>
+          </Link>
+        )}
       </div>
-      <div style={{ ...styles.actionCard, width: '100%' }} onClick={() => navigate('/predictions')}>
-        <div style={{ ...styles.actionIcon, backgroundColor: 'rgba(156, 39, 176, 0.1)' }}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#9C27B0" strokeWidth="2">
-            <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
-          </svg>
-        </div>
-        <p style={styles.actionLabel}>AI Analysis</p>
-      </div>
-    </div>
+    </section>
   );
 
-  const renderRecentMatchesSection = () => (
-    <div style={styles.recentSection}>
-      <div style={styles.sectionHeader}>
-        <p style={styles.sectionTitle}>Recent Matches</p>
-        <span style={styles.seeAll} onClick={() => navigate('/predictions')}>See All</span>
+  // See All opens the full history.
+  const recentMatchesSection = (
+    <section aria-labelledby="home-recent-title">
+      <div className="home-recent-heading">
+        <h2 id="home-recent-title">Recent Matches</h2>
+        <Link style={styles.seeAll} to="/predictions">See All</Link>
       </div>
 
-      {loadingMatches ? (
-        <div style={styles.emptyState}>
-          <p style={styles.emptyTitle}>Loading matches...</p>
-        </div>
-      ) : recentMatches.length === 0 ? (
-        <div style={styles.emptyState}>
-          <div style={styles.emptyIcon}>📺</div>
-          <p style={styles.emptyTitle}>No recent matches</p>
-          <p style={styles.emptySubtitle}>Upload a match to get started</p>
-        </div>
-      ) : (
-        recentMatches.slice(0, 5).map((match) => {
-          const teams = match.teams || [];
-          const plays = match.play || [];
-          // const events = match.events || []; // Original all-event display.
-          const events = (match.events || []).filter(isEventVisible);
-          const teamA = teams[0]?.teamName || teams[0]?.T_name || 'Team A';
-          const teamB = teams[1]?.teamName || teams[1]?.T_name || 'Team B';
-          const scoreA = plays[0]?.score ?? 0;
-          const scoreB = plays[1]?.score ?? 0;
-          const goalCount = events.filter(e => ((e.eventType || e.Event_type || e.event) || '').toLowerCase().includes('goal')).length;
-          const foulCount = events.filter(e => ((e.eventType || e.Event_type || e.event) || '').toLowerCase().includes('foul')).length;
-          const matchId = match.matchId || match.M_id;
-          const matchDate = match.matchDate || match.M_date || 'Recent';
-
-          return (
-            <div
-              key={matchId}
-              style={styles.matchCard}
-              onClick={() => navigate('/summary', { state: { matchId } })}
-            >
-              {/* Match Header */}
-              <div style={styles.matchCardHeader}>
-                <div style={styles.matchBadge}>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2">
-                    <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
-                  </svg>
-                  <span style={styles.matchBadgeText}>AI Analyzed</span>
-                </div>
-                <span style={styles.matchDate}>{matchDate}</span>
-              </div>
-
-              {/* Teams + Score */}
-              <div style={styles.matchTeamsRow}>
-                <div style={styles.matchTeam}>
-                  <div style={styles.teamCircle}>
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2">
-                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                    </svg>
-                  </div>
-                  <span style={styles.matchTeamName}>{teamA}</span>
-                </div>
-                <div style={styles.matchScore}>
-                  <ClipScore notice={unassignedGoalNotice(match)}>
-                    <span style={styles.matchScoreNum}>{scoreA}</span>
-                    <span style={styles.matchScoreDash}>–</span>
-                    <span style={styles.matchScoreNum}>{scoreB}</span>
-                  </ClipScore>
-                </div>
-                <div style={styles.matchTeam}>
-                  <div style={{ ...styles.teamCircle, opacity: 0.5 }}>
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9e9e9e" strokeWidth="2">
-                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                    </svg>
-                  </div>
-                  <span style={styles.matchTeamName}>{teamB}</span>
-                </div>
-              </div>
-
-              {/* Stats Chips */}
-              {events.length > 0 && (
-                <div style={styles.statsChipsRow}>
-                  {goalCount > 0 && (
-                    <div style={styles.statsChip}>
-                      <span>⚽</span>
-                      <span style={styles.statsChipText}>{goalCount} Goal{goalCount > 1 ? 's' : ''}</span>
-                    </div>
-                  )}
-                  {foulCount > 0 && (
-                    <div style={{ ...styles.statsChip, backgroundColor: '#FFF8E1', borderColor: '#FFC10733' }}>
-                      <span>🟨</span>
-                      <span style={{ ...styles.statsChipText, color: '#F57F17' }}>{foulCount} Foul{foulCount > 1 ? 's' : ''}</span>
-                    </div>
-                  )}
-                  <div style={{ ...styles.statsChip, backgroundColor: '#f5f5f5', borderColor: '#e0e0e0' }}>
-                    <span>📊</span>
-                    <span style={{ ...styles.statsChipText, color: '#757575' }}>{events.length} Total</span>
-                  </div>
-                </div>
-              )}
-
-              {/* Event Timeline */}
-              {events.length > 0 && (
-                <div style={styles.eventTimeline}>
-                  <p style={styles.eventTimelineTitle}>EVENTS</p>
-                  {events.slice(0, 4).map((event, idx) => {
-                    const eventType = event.eventType || event.Event_type || event.event || event.type || '';
-                    const icon = getEventIcon(eventType);
-                    const eventName = event.eventName || event.Event_name || eventType.replace(/_/g, ' ');
-                    const description = event.description || event.Description;
-                    return (
-                      <div key={event.eventId || event.E_id || idx} style={styles.eventItem}>
-                        <span style={styles.eventEmoji}>{icon.label}</span>
-                        <div style={styles.eventContent}>
-                          <span style={styles.eventName}>{eventName}</span>
-                          {description && (
-                            <span style={styles.eventDesc}>{description}</span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {events.length > 4 && (
-                    <p style={styles.moreEvents}>+{events.length - 4} more events</p>
-                  )}
-                </div>
-              )}
-
-              {/* View Summary CTA */}
-              <div style={styles.matchCTA}>
-                <span style={styles.matchCTAText}>View Full Summary</span>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2">
-                  <path d="M9 18l6-6-6-6"></path>
-                </svg>
-              </div>
-            </div>
-          );
-        })
-      )}
-    </div>
+      {recentMatchCards()}
+    </section>
   );
 
   return (
     <div style={styles.container}>
       <div style={styles.scrollContainer}>
-        <div style={styles.content}>
-          {renderHeader()}
-          {renderQuickActions()}
-          {renderRecentMatchesSection()}
+        <div className="home-content">
+          {header}
+          <div className="home-overview">
+            {quickActions}
+            {recentMatchesSection}
+          </div>
         </div>
       </div>
     </div>
   );
-};
+}
 
+// #region Appearance (collapse this in VS Code when studying the logic)
 const styles = {
   container: {
     backgroundColor: AppColors.backgroundLight,
@@ -258,11 +320,8 @@ const styles = {
     height: 'calc(100vh - 60px)',
     overflowY: 'auto',
   },
-  content: {
-    paddingBottom: '80px',
-  },
   header: {
-    padding: '20px',
+    padding: '20px 0',
   },
   headerRow: {
     display: 'flex',
@@ -309,56 +368,6 @@ const styles = {
     boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
     cursor: 'pointer',
   },
-  quickActions: {
-    padding: '0 20px',
-  },
-  sectionTitle: {
-    fontFamily: FontFamily,
-    fontSize: '18px',
-    fontWeight: 'bold',
-    color: AppColors.textPrimary,
-    marginBottom: '16px',
-    textAlign: 'left',
-  },
-  actionRow: {
-    display: 'flex',
-    gap: '12px',
-    marginBottom: '12px',
-  },
-  actionCard: {
-    flex: 1,
-    backgroundColor: AppColors.white,
-    borderRadius: '16px',
-    padding: '20px',
-    boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
-    cursor: 'pointer',
-    transition: 'transform 0.2s',
-  },
-  actionIcon: {
-    width: '48px',
-    height: '48px',
-    borderRadius: '50%',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: '12px',
-  },
-  actionLabel: {
-    fontFamily: FontFamily,
-    fontSize: '14px',
-    fontWeight: '600',
-    textAlign: 'center',
-    margin: 0,
-  },
-  recentSection: {
-    padding: '20px',
-  },
-  sectionHeader: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: '16px',
-  },
   seeAll: {
     fontFamily: FontFamily,
     fontSize: '14px',
@@ -369,11 +378,6 @@ const styles = {
   emptyState: {
     padding: '32px',
     textAlign: 'center',
-  },
-  emptyIcon: {
-    fontSize: '48px',
-    color: '#e0e0e0',
-    marginBottom: '12px',
   },
   emptyTitle: {
     fontFamily: FontFamily,
@@ -504,10 +508,6 @@ const styles = {
     padding: '6px 0',
     borderBottom: '1px solid #f5f5f5',
   },
-  eventEmoji: {
-    fontSize: '14px',
-    marginTop: '2px',
-  },
   eventContent: {
     flex: 1,
     display: 'flex',
@@ -533,20 +533,5 @@ const styles = {
     marginTop: '6px',
     textAlign: 'center',
   },
-  matchCTA: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: '4px',
-    padding: '12px',
-    borderTop: '1px solid #f5f5f5',
-  },
-  matchCTAText: {
-    fontFamily: FontFamily,
-    fontSize: '13px',
-    fontWeight: 'bold',
-    color: AppColors.primary,
-  },
 };
-
-export default HomeScreen;
+// #endregion

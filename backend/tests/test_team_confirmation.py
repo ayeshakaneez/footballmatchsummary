@@ -39,7 +39,7 @@ database = sys.modules.setdefault("backend.database", _stand_in)
 from backend import models  # noqa: E402
 from backend.routers import processing, teams  # noqa: E402
 from backend.schemas import TeamConfirmationRequest  # noqa: E402
-from team_assigner import TeamSample, cluster_team_samples, rank_team_samples  # noqa: E402
+from team_assigner import TeamSample, cluster_team_samples, kit_color_bgr, rank_team_samples  # noqa: E402
 
 
 def _sample(color, frame, height=80, sharpness=100.0):
@@ -64,6 +64,22 @@ class RankTeamSamplesTests(unittest.TestCase):
             self.samples.append(_sample((220, 40, 20), frame, height=80 + position * 4))
             self.samples.append(_sample((225, 38, 22), frame, height=60 + position * 4))
 
+    def test_confirmation_preserves_bright_fabric_with_dark_markings(self):
+        frame = np.full((100, 60, 3), (0, 255, 255), dtype=np.uint8)
+        # A dark central marking takes a minority of the yellow shirt.
+        frame[:, 25:34] = (30, 30, 30)
+        color = kit_color_bgr(frame, (0, 0, 60, 100), for_confirmation=True)
+        np.testing.assert_array_equal(color, [0, 255, 255])
+
+    def test_confirmation_prefers_a_representative_seen_alongside_the_other_kit(self):
+        red, blue = (20, 20, 220), (220, 40, 20)
+        together, alone = self.frames[:2]
+        clear_red = _sample(red, together)
+        large_red = _sample(red, alone, height=200)
+        clear_blue = _sample(blue, together)
+        _, ranked = rank_team_samples([large_red, clear_red, clear_blue, _sample(blue, together)], per_team=1)
+        self.assertIn(id(clear_red), [id(row[0]) for row in ranked])
+
     def test_first_choice_is_the_representative_cluster_team_samples_shows(self):
         centers, representatives = cluster_team_samples(self.samples)
         ranked_centers, ranked = rank_team_samples(self.samples, per_team=4)
@@ -86,6 +102,28 @@ class RankTeamSamplesTests(unittest.TestCase):
         _, ranked = rank_team_samples(self.samples, per_team=50)
         self.assertTrue(all(len(choices) < 50 for choices in ranked))
         self.assertTrue(all(len(choices) >= 1 for choices in ranked))
+
+    def test_rare_official_shirt_does_not_hide_two_well_supported_kits(self):
+        batches = []
+        for color, count in [((83, 63, 32), 24), ((198, 184, 151), 24), ((45, 45, 185), 4)]:
+            batches.append([
+                _sample(np.array(color) + i % 5, self.frames[i % len(self.frames)])
+                for i in range(count)
+            ])
+        dark, light, officials = batches
+        centers, ranked = rank_team_samples(
+            dark + light + officials, min_samples=40, min_per_cluster=12, min_separation=12
+        )
+        ordered = sorted(zip(centers, ranked), key=lambda group: sum(group[0]))
+        for (_, choices), kit in zip(ordered, [dark, light]):
+            self.assertEqual(len(choices), 6)
+            self.assertTrue({id(choice) for choice in choices} <= {id(player) for player in kit})
+
+    def test_one_kit_and_a_few_officials_cannot_supply_two_representatives(self):
+        kit = [_sample((83, 63, 32), self.frames[i % 4]) for i in range(48)]
+        officials = [_sample((45, 45, 185), frame) for frame in self.frames]
+        with self.assertRaises(ValueError):
+            rank_team_samples(kit + officials, min_samples=40, min_per_cluster=12, min_separation=12)
 
 
 class TeamListAndConfirmationTests(unittest.TestCase):

@@ -26,6 +26,25 @@ CREATE TABLE users (
 
 GO
 
+CREATE TABLE favorite_sessions (
+	token_hash VARCHAR(64) NOT NULL,
+	user_id INTEGER NOT NULL,
+	expires_at DATETIME NOT NULL,
+	PRIMARY KEY (token_hash),
+	FOREIGN KEY(user_id) REFERENCES users (user_id)
+);
+
+GO
+
+CREATE TABLE favorites (
+	user_id INTEGER NOT NULL,
+	card_id VARCHAR(50) NOT NULL,
+	PRIMARY KEY (user_id, card_id),
+	FOREIGN KEY(user_id) REFERENCES users (user_id)
+);
+
+GO
+
 CREATE TABLE matches (
 	match_id INTEGER NOT NULL IDENTITY, 
 	match_date DATETIME NOT NULL, 
@@ -37,6 +56,19 @@ CREATE TABLE matches (
 	PRIMARY KEY (match_id), 
 	FOREIGN KEY(user_id) REFERENCES users (user_id), 
 	UNIQUE (job_id)
+);
+
+GO
+
+CREATE TABLE match_summaries (
+	summary_id INTEGER NOT NULL IDENTITY PRIMARY KEY,
+	match_id INTEGER NULL REFERENCES matches (match_id) ON DELETE CASCADE,
+	batch_id VARCHAR(36) NULL,
+	team NVARCHAR(100) NULL,
+	summary_text NVARCHAR(MAX) NOT NULL,
+	CHECK ((match_id IS NULL AND batch_id IS NOT NULL) OR
+	       (match_id IS NOT NULL AND batch_id IS NULL)),
+	CONSTRAINT uq_match_summary_team UNIQUE (match_id, batch_id, team)
 );
 
 GO
@@ -80,7 +112,6 @@ CREATE TABLE events (
 	event_id INTEGER NOT NULL IDENTITY, 
 	match_id INTEGER NOT NULL, 
 	event_type VARCHAR(50) NOT NULL, 
-	event_name VARCHAR(150) NULL, 
 	description VARCHAR(500) NULL, 
 	video_path VARCHAR(500) NULL, 
 	time_seconds FLOAT NULL, 

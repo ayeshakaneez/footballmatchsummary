@@ -44,6 +44,14 @@ def stacked(top="0", bottom="0"):
 
 
 class OneLineParserTests(unittest.TestCase):
+    def test_split_horizontal_score_with_broadcast_separator(self):
+        for middle in ("1.0", "1：0", "1·0"):
+            tokens = [tok("ARG", (222, 41, 272, 63)), tok(middle, (289, 39, 377, 62)),
+                      tok("FRA", (393, 41, 442, 62))]
+            self.assertEqual(parse_tokens(tokens, ["ARG", "FRA"]).scores, (1, 0))
+        tokens[1] = tok("22:26", (289, 39, 377, 62))
+        self.assertIsNone(parse_tokens(tokens, ["ARG", "FRA"]))
+
     def test_letter_o_read_for_zero(self):
         reading = parse_tokens([tok("46:33", (40, 60, 120, 90)), tok("POR O 0 MCI", (260, 60, 600, 90))])
         self.assertEqual(reading.codes, ("POR", "MCI"))

@@ -259,7 +259,7 @@ The FastAPI application is created in `backend/app.py`. Swagger/OpenAPI document
 | --- | --- | --- | --- |
 | `POST` | `/api/users/register` | `backend.routers.users.register` | Accepts username, email, password; creates a bcrypt password hash and registration log |
 | `POST` | `/api/users/login` | `backend.routers.users.login` | Validates email/password and records a login log |
-| `GET` | `/api/users/{user_id}` | `backend.routers.users.get_user` | Returns `userId`, `username`, and `email` |
+| `GET` | `/api/players/roster` | `backend.routers.players.list_photo_players` | Loads the current database players for reference images |
 
 ### Processing endpoints
 

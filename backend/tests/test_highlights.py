@@ -4,6 +4,7 @@ import json
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import cv2
@@ -124,6 +125,44 @@ class PlanClipsTests(unittest.TestCase):
             [(c["url"], c["event_types"]) for c in clips_from_events(events)],
             [("/c/goal-01.mp4", ["shot", "goal"]), ("/c/foul-02.mp4", ["foul"])],
         )
+
+
+class SeparateReelTests(unittest.TestCase):
+    def render(self, events, enabled):
+        outputs = {}
+        def collect(paths, destination):
+            outputs[Path(destination).name] = [Path(path).name for path in paths]
+            Path(destination).write_bytes(b"reel")
+            return True
+
+        def cut_video(source, destination, *args):
+            Path(destination).write_bytes(b"clip")
+            return True
+
+        with (tempfile.TemporaryDirectory() as folder,
+              patch("highlights.export.ffmpeg_binary", return_value="ffmpeg"),
+              patch("highlights.export.probe", return_value=SourceInfo(640, 360, True, None)),
+              patch("highlights.export.cut_clip", side_effect=cut_video),
+              patch("highlights.export.concat_clips", side_effect=collect)):
+            export_highlights("sample.mp4", events, FPS, folder, total_frames=3000,
+                              separate_goal_foul_reels=enabled)
+        return outputs
+
+    def test_switch_groups_clips_without_changing_the_main_reel(self):
+        events = [{"event": kind, "frame": frame} for kind, frame in
+                  [("foul", 200), ("goal", 600), ("foul", 1000), ("goal", 1400)]]
+        off = self.render(events, False)
+        on = self.render(events, True)
+        self.assertEqual(off, {"reel.mp4": on["reel.mp4"]})
+        self.assertEqual(on["goals.mp4"], ["goal-02.mp4", "goal-04.mp4"])
+        self.assertEqual(on["fouls.mp4"], ["foul-01.mp4", "foul-03.mp4"])
+
+    def test_one_clip_and_overlapping_events(self):
+        events = [{"event": "goal", "frame": 200}]
+        self.assertEqual(self.render(events, True), {"goals.mp4": ["goal-01.mp4"]})
+        events.append({"event": "foul", "frame": 201})
+        self.assertEqual(self.render(events, True), {
+            "goals.mp4": ["goal-01.mp4"], "fouls.mp4": ["goal-01.mp4"]})
 
 
 class BitrateTests(unittest.TestCase):

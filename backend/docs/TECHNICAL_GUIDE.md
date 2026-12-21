@@ -1,18 +1,96 @@
 # Footy AI - Technical Guide
 
+## React upload and resume
+
+[UploadScreen.jsx](../../src/screens/UploadScreen.jsx) creates the complete form in `startUpload`. One file uses `video` and several files use repeated `videos` fields in the chosen order. Add any new upload fields here and declare them in the corresponding FastAPI routes.
+
+[api.js](../../src/services/api.js) selects the single or batch URL, reports progress and handles cancellation. `watchUpload` reconnects the form to an ongoing transfer when revisiting the screen. After acceptance, the job ID or batch ID stays in the same per-account browser storage key. [ProcessingScreen.jsx](../../src/screens/ProcessingScreen.jsx) polls the saved ID and clears it on completion.
+
+For ordinary API calls, `request(method, path, options)` sends JSON or a photo form. Video uploads use `sendVideoForm` for upload progress. The server still receives the same routes and fields.
+
+## React account screens and shared history
+
+[App.jsx](../../src/App.jsx) reads `flags.authentication` from `GET /api/features`. Missing or invalid configuration keeps the original sign-in flow. When explicitly disabled, the app clears the browser's saved login before showing guest pages, redirects both account forms to Home and hides Logout. Guest uploads omit `user_id`. With authentication off, `guest_favorites_backend` selects shared SQL Favorites. When it is off, `favorite_matches` enables browser storage. Account records and SQL Favorites remain in the database.
+
+Both modes request `GET /api/history` without a user filter. The optional `user_id` query parameter is still available to API callers. This React switch does not change server permissions. The existing deletion switch remains independent.
+
+## SQL in the Python backend
+
+Application queries use SQLAlchemy sessions to execute SQL strings with named
+parameters. Match and event reads and writes live in `backend/routers/processing.py`.
+The roster uses textual queries mapped to team and player objects for callers
+that share a session. `backend/sql_queries.py` returns generated IDs from
+SQL Server's `OUTPUT INSERTED` clause and supports the SQLite test database.
+The match, plays, events, occurrences and scores commit in one transaction.
+
+## Match-day player shirts
+
+`GET /api/processing/lineups` lists the verified historical lineups. Single
+and batch file uploads accept an optional multipart `fixture_id`. The
+backend checks the confirmed pair of teams in either kit order. In Automatic
+mode, a matching file size and SHA-256 digest identify a known clip. The
+official lineup, source and known clips are in `data/match_lineups/`.
+Match-day squads are passed to the ordinary identity pipeline. A named
+player links to the current SQL player by team and full name. Each saved
+occurrence carries the match-day number. The match API uses that number
+when listing each player. Current shirt-indexed gallery photos are used
+with current squads.
+
 ## Batch upload API (2026-11-25)
 
+After a multi-video upload completes, React opens the regular match summary
+page. History reopens the same page through the batch's single entry. The
+page shows the combined score and timeline. Its highlights section renders
+the combined reel player followed by numbered individual highlights.
+**Generate written summary** requests a single recap for the batch.
+
+- `GET /api/history` returns one row per completed batch and one per single
+  upload, newest first. The optional `user_id` filters both kinds. Batch rows
+  have a `batchId` and single matches have a `matchId`. Batch job IDs and
+  saved match IDs identify member videos even while a batch is processing.
+  The optional local file `backend/batches/history-duplicates.json` maps each
+  confirmed duplicate's batch UUID or single job UUID to its retained batch UUID.
+  The history query applies a mapping only when it includes the retained batch.
+- `GET /api/batches/{id}/match` reads the included SQL summaries in saved
+  highlight order. The response combines the scores by team ID and retains
+  all event types, participant identities and the batch's `reelUrl`.
+  `timeSec` and clip bounds refer to the originating video identified by
+  `sourceMatchId`. The endpoint serves existing completed batches as well
+  as new ones. It returns 409 while the batch is unfinished.
 - `POST /api/batches`: multipart `videos` (2–20), optional `user_id`. Validate
   every file before queuing detection. Single uploads retain `/api/processing/submit-file`.
 - `GET /api/batches` and `GET /api/batches/{id}`: saved groups, per-chunk
   status/result, completed count, confirmed clock and final playback order.
-- `POST /api/batches/{id}/chunks/{chunk}/teams`: existing team confirmation
-  schema; enforce one canonical team pair across the group, allowing reversed kits.
+  The optional `match_id` filter on the list finds the combined reel from
+  either saved chunk. The React player uses the server's playback order.
+- `POST /api/batches/{id}/chunks/{chunk}/teams` accepts team confirmation
+  for the first included clip in a new batch. The batch saves each team name
+  with its confirmed kit color and supplies the same pair to the analysis of
+  later clips. The batch status response sets `shared_team_reference` to
+  `true` for this workflow. On restart, an unfinished batch with saved
+  first-clip kit colors reuses them for any later clip awaiting confirmation.
+  Older batches whose completed first clip has no saved kit colors keep
+  their original per-clip prompts.
 - `POST .../chunks/{chunk}/retry` or `/exclude`: failed chunks only. Exclusion
   is explicit; at least one included chunk is required.
 - `POST /api/batches/{id}/retry-highlight`: retry failed encoding.
+- `POST /api/batches/{id}/written-summary` returns `batch_id`, `model` and
+  `summary` after completion. It loads saved matches in playback order and
+  releases the database session before calling Gemma. Up to four key incidents
+  are described. Totals cover all included events, even those without video.
+  Goal counts use team names across reversed kits. The recap omits local
+  timestamps because edited footage may jump forward in match time. The
+  paragraph is generated on demand. With `save_written_summary` enabled,
+  `GET /api/batches/{id}/written-summary` loads it from SQL Server.
 - `GET /api/batches/{id}/highlight`: range-capable video response, available
   only after completion; no premature or partial main reel.
+
+The scoreboard parser can join adjacent OCR fragments between known codes
+on the same row. The score tracker still requires consecutive matching reads.
+Sparse English transcripts up to two minutes can trigger a retry without the
+speech filter. At least three distinct timed words must agree and the retry
+must recover five additional words. A nearby penalty call and explicit contact
+phrase following a unique roster name can identify a fouler on replay.
 
 `processing._set_job` checkpoints batch state after releasing its job lock.
 Atomic JSON manifests live outside the transient upload cleanup directory.
@@ -212,8 +290,7 @@ accident, but new user-facing work goes into the app.
   `http://` clip URLs.
 - CORS is wide open (`allow_origins=["*"]`, `backend/app.py`). There is no
   authentication on any processing, match, team, feature or player endpoint;
-  only `/api/users/login` checks a password, and nothing downstream checks the
-  result. Treat the server as LAN-only.
+  database favorites use a separate login session. Treat the server as LAN-only.
 
 ### 1.5 Repositories and what to ignore
 
@@ -265,10 +342,7 @@ What happens at import and startup (`backend/app.py`):
    changes (section 6.3).
 4. Routers are mounted: `users`, `processing`, `players`, `teams`, `features`;
    `/static` is mounted on `backend/static/`.
-5. Startup hooks: `delete_stale_uploads` (calls `processing.sweep_media()`,
-   section 4.13) and `seed_demo_user` (creates the demo account if its email is
-   missing; the password is hard-coded in `backend/app.py` - read it there, it
-   is deliberately not repeated here).
+5. On startup, `on_server_start` restores saved batches and cleans up stale uploads.
 
 Importing `backend.routers.processing` also creates the media folders
 (`backend/uploads`, `backend/static/{outputs,ocr_debug,team_samples,player_images,clips}`).
@@ -447,24 +521,51 @@ warning is reported, not fifteen per-feature ones.
 
 ### 3.2 The registry (`feature_flags.FEATURES`)
 
-`Feature(key, label, default, event_types)`. Order is the order the app would
-list them. Defaults reproduce the behaviour before the file existed, so
-deleting the file changes nothing.
+`Feature(key, label, default, event_types)`. The registry supplies a default when
+the YAML value is missing. Check `GET /api/features` for the active settings.
 
 | Key | Label | Default | Event types it shows | Current value in `features.yaml` |
 | --- | --- | --- | --- | --- |
+| `authentication` | Show Sign In, Sign Up and Logout | yes | - | no |
 | `detect_goals` | Goals | yes | `goal` | yes |
 | `goal_scorer_name` | Goal scorer name | yes | - | yes |
 | `assister_name` | Assist name | yes | - | yes |
+| `show_assister_on_goal` | Assister under each goal on Match Summary | no | - | yes |
+| `summary_team_filter` | Filter Match Summary by team | no | - | yes |
+| `summary_team_chips` | Team chips in the Match Summary header | no | - | yes |
+| `save_written_summary` | Save written summaries in the database | yes | - | yes |
+| `show_goal_build_up` | Last three connected passes before each goal | no | - | yes |
 | `detect_shots` | Shots on target | no | `shot` | no |
 | `detect_saves` | Saves | no | `save` | no |
 | `detect_fouls` | Fouls | yes | `foul` | yes |
 | `detect_cards` | Yellow and red cards | no | `yellow_card`, `red_card` | no |
 | `detect_penalties` | Penalties | no | `penalty` | no |
 | `detect_crosses` | Crosses | no | `cross` | no |
-| `detect_passes` | Passes | no | `pass` | no |
-| `passer_name` | Passer and receiver names | no | - | no |
+| `detect_passes` | Passes | no | `pass` | yes |
+| `passer_name` | Passer and receiver names | no | - | yes |
+| `show_pass_count` | Pass totals by team on Match Summary | no | - | yes |
+| `show_pass_details` | Passer and receiver on Match Summary | no | - | yes |
 | `highlight_clips` | Highlight clips | yes | - | yes |
+| `team_performance` | Team performance | yes | - | yes |
+| `player_performance` | Player performance | yes | - | yes |
+| `performance_search` | Performance search and dropdown | yes | - | yes |
+| `performance_include_assisters` | Include saved assists in player performance | no | - | no |
+| `team_performance_chart` | Team goals and fouls chart | yes | - | yes |
+| `player_performance_chart` | Player goals and fouls chart | yes | - | yes |
+| `show_teams_initially` | Open with the team list | no | - | no |
+| `show_team_chart_initially` | Open with the team comparison chart | no | - | no |
+| `show_players_initially` | Open with the player list | no | - | no |
+| `show_player_chart_initially` | Open with the player comparison chart | no | - | no |
+| `player_team_filter` | Filter a player's record by team | yes | - | yes |
+| `player_full_name_match` | Match player records by full name | yes | - | yes |
+| `show_history_events` | Show events in React Match History | yes | - | no |
+| `home_highlights` | Highlights button on Home | no | - | yes |
+| `all_match_highlights` | All, Goals and Fouls chips | no | - | yes |
+| `master_highlights` | Master Highlights chip | no | - | yes |
+| `favorite_matches` | Save favorite matches in the browser | yes | - | yes |
+| `favorite_matches_backend` | Save favorite matches in SQL Server | no | - | yes |
+| `guest_favorites_backend` | Shared SQL favorites for guests | no | - | yes |
+| `separate_goal_foul_reels` | Separate goal and foul reels | no | - | no |
 | `commentary_names` | Names from commentary | yes | - | yes |
 | `read_scoreboard` | Score graphic reading | yes | - | yes |
 | `action_spotting` | Action-spotting model | yes | - | yes |
@@ -484,7 +585,11 @@ its own partial dict (tests do).
 | --- | --- | --- |
 | `detect_goals` | `output_events` (via `visible_event_types`) | When disabled, the output filter removes goals before naming, clipping and storage. The clip score is 0–0. |
 | `goal_scorer_name` | `name_goal_scorer` | `_improve_goal_scorers` (caption OCR, celebration vote, commentary vote, fusion) is skipped; `apply_name_switches` then clears `jersey_number`, `player_name`, confidences and `identity_source` on the scorer and scorer actors. The per-goal live OCR inside `_resolve_identities` still runs. |
-| `assister_name` | `name_assister` | `apply_name_switches` removes actors with role `assister` from goals. `_attach_pass_assisters` and the commentary still compute it first. |
+| `assister_name` | `name_assister` | Enabled for new uploads. The pipeline uses the last eligible pass or commentary. When off, `apply_name_switches` removes the assister role from goals. |
+| `show_assister_on_goal` | React Match Summary | `getGoalAssister` reads only the assister on the matching goal. It uses the event ID in saved or combined matches and the goal's own actors in live results. It prefers the saved shirt number and uses the matching player ID as a fallback. Unknown names produce no caption. The Player Performance switch is independent. |
+| `summary_team_filter` | React Match Summary and written summaries | Team buttons filter events, pass rows, live scorers and video playlists by team. Unassigned events and whole-match reels stay in All Teams. Playback uses existing clips in order. The score and pass chain checks use the original match. |
+| `summary_team_chips` | React Match Summary | When team filtering is enabled, yes shows chips in the card header and leaves the scoreboard static. No restores the scoreboard buttons. Both layouts use the same selected team. |
+| `show_goal_build_up` | React Match Summary | `getGoalBuildUp` reads the original events within each source clip and works backwards from its scorer. It checks team identity, player IDs, shirts and names, stopping on a conflicting assist, a disconnected pass, a recorded change of possession or a stoppage. A finishing shot by the scorer can precede the goal. It displays up to three passes or crosses in chronological order. Only recorded events can establish or interrupt a chain. This switch leaves detection, saved records and the written recap unchanged. |
 | `detect_shots` | `output_events` | Shots are still detected (they drive goals, saves and score-change attribution) but are not returned/stored. |
 | `detect_saves` | `output_events` | Same as shots. |
 | `detect_fouls` | `detect_fouls`, `output_events` | `TrackEventDetector` is built with `detect_fouls=False`, so `FoulDetector` is not created at all (`track_events/detector.py`, `__init__`). |
@@ -493,7 +598,26 @@ its own partial dict (tests do).
 | `detect_crosses` | `output_events` | Crosses are detected with passes regardless (passes are always on internally), only filtered. |
 | `detect_passes` | `output_events`, and gates `name_pass_players` | Passes are **always** tracked (`detect_passes=True` is hard-coded in `process_video` because the last team-mate pass to the scorer is the assist). Off = filtered from output. |
 | `passer_name` | `name_pass_players = detect_passes and passer_name` | When off, `_resolve_identities` is skipped for pass/cross events (no shirt OCR spent on them) and `apply_name_switches` clears names on them. It only has an effect when `detect_passes` is on (otherwise passes are already filtered out before naming). |
+| `show_pass_count` | Match Summary | Groups saved passes and crosses by team and counts each event once across all clips. Unknown teams have their own row. With no saved passes, the screen says "No passes recorded." |
+| `show_pass_details` | Match Summary | `getPassDetails` joins saved occurrences by event ID and role, or reads live actors. It uses the recorded shirt first and falls back to a linked roster entry. A number alone is sufficient. With totals on, `PassPlayers` appears under each team. With totals off, it appears once per pass in the event list. The written recap omits individual passes when grouped or when details are hidden. |
 | `highlight_clips` | `highlight_clips` | `export_highlights` is not called; events carry no `clip_url`/`clip_*` fields; `result.clips` is `[]`, `result.reel` is `None`. |
+| `player_performance` | React only | Hides the player sheet on Performance. The team sheet follows its own switch. |
+| `team_performance` | React only | Hides the team sheet on Performance. The player sheet follows its own switch. |
+| `performance_search` | React only | Hides the search box and dropdown. Table rows still open a record. |
+| `performance_include_assisters` | React only | Player records count only scorers and foulers. When enabled, `getPerformance` also counts the saved `assister` role once per goal. Team totals and `assister_name` stay unchanged. |
+| `team_performance_chart` | React only | Hides the team comparison and the chart for a selected team. The team table remains available. |
+| `player_performance_chart` | React only | Hides the player comparison and the chart for a selected player. Both charts read the existing table rows in `PerformanceScreen.jsx`. |
+| `show_teams_initially` | React only | Waits for team selection. With search off, a Show all teams button opens the list. |
+| `show_team_chart_initially` | React only | Hides the comparison above the team list. A selected team follows `team_performance_chart`. |
+| `show_players_initially` | React only | Waits for player selection. With search off, a Show all players button opens the list. |
+| `show_player_chart_initially` | React only | Hides the comparison above the player list. A selected player follows `player_performance_chart`. |
+| `player_team_filter` | React only | Skips the per-team player totals and ignores `playerTeam` and `samePlayer` in the URL. When enabled, each player has a breakdown by the credited team. |
+| `player_full_name_match` | React only | When off, keeps the manual checkbox for separate IDs with disjoint teams and matches. When on with `player_team_filter`, groups exact normalized names and adds roster-only teams to the dropdown. Empty teams do not contribute matches. |
+| `show_history_events` | React only | Hides the Match History button and its panel. `useFeatureFlags()` reads `GET /api/features` when History opens. The panel filters the saved events to goals and fouls, then plays each individual clip. |
+| `home_highlights` | React Home | The Quick Actions button links to `/highlights` if at least one chip group is on. Opening highlights with a match or batch ID keeps the individual match view. |
+| `all_match_highlights` | React Highlights | `fetchHomeHighlights` groups saved individual goal and foul videos into All, Goals and Fouls in history order. The chips switch lists locally. |
+| `master_highlights` | React Highlights | Shows one available full reel per match or batch. With the event chips off, Master Highlights is selected immediately. |
+| `separate_goal_foul_reels` | `separate_goal_foul_reels` | Skips the extra video files and hides both category players. Requires `highlight_clips`. |
 | `commentary_names` | `use_commentary` | `_transcribe_commentary` is skipped, so no words/mentions; `_commentary_goal_roles`, `attach_to_tracks` and `_apply_commentary` have nothing to work with. Saves 1-15 min per job according to the file. The Whisper model is still **loaded** once into the cache by `_process_job` (`whisper_model_instance=model_cache.whisper()`), just not used. |
 | `read_scoreboard` | `read_scoreboard` | `ScoreboardReader` is not created; no score-graphic goals; final score comes from counted goals. |
 | `action_spotting` | `use_spotting` | `ActionSpotter` not created; no spotted goals/shots/kick-offs. The spotting model is still loaded into the cache by `_process_job` (`spotting_bundle=model_cache.spotting()`). |
@@ -709,7 +833,13 @@ frames. Two consequences worth knowing:
 5. `rank_team_samples(samples, min_samples=40, min_per_cluster=12, min_separation=12.0, per_team=6)`
    clusters the colours into two kits with KMeans (`n_clusters=2`,
    `n_init=10`, `random_state=7`) in weighted Lab space
-   (`KIT_FEATURE_WEIGHTS = [0.5, 3.0, 1.0]`), and returns
+   (`KIT_FEATURE_WEIGHTS = [0.5, 3.0, 1.0]`). If the smaller group has fewer
+   than 12 samples, the selector discards it as a possible official or other
+   outlier. It tries two groups again on the remaining samples in unweighted
+   Lab so shirt lightness can distinguish teams with similar hues. Recovery
+   requires the same total and per-kit support and minimum colour distance.
+   The recovered centres must also be farther apart than the sum of their
+   groups' 75th-percentile radii. On success the function returns
    `(centers_rgb, ranked)` where `ranked[i]` is up to 6 samples of kit `i`,
    the first being the most presentable and the rest coming from different
    frames first. It raises `ValueError` ("Could not find enough clear player
@@ -1129,6 +1259,14 @@ score suffix.
   reel `reel.mp4` is a stream-copy concat of the clips, written only with
   ffmpeg and only when there are >= 2 clips. Without ffmpeg: silent OpenCV
   clips, no reel.
+- With `separate_goal_foul_reels` enabled, the exporter groups the same clips by
+  `event_types` and joins each nonempty group into `goals.mp4` or `fouls.mp4`.
+  A shared clip appears once per matching group. Batches use the full reel's
+  clip order for both groups. The combined files are served at
+  `GET /api/batches/{batch_id}/highlight/{event_type}` for `goal` and `foul`.
+  Match summaries return `separateGoalFoulReels` and a per-event `typeReelUrl`.
+  If a file is unavailable, the summary screen plays existing clips in order.
+  Turning the feature off hides the players and disables the category URLs.
 - **Fields added to each clipped event**: `clip_path`, `clip_url` (if a URL
   prefix is given), `clip_index`, `clip_start_seconds`, `clip_end_seconds`,
   `clip_offset_seconds`.
@@ -1181,7 +1319,7 @@ does not copy them into the job result.
 Base URL: `http://<PC LAN IP>:8000`. All bodies are JSON unless stated. Error
 responses from `HTTPException` have the FastAPI shape `{"detail": "<message>"}`;
 validation errors (422 from Pydantic) have `{"detail": [ {loc, msg, type, ...} ]}`.
-No endpoint requires authentication.
+Database favorites and session logout require a bearer token from sign-in.
 
 ### 5.1 Endpoint index
 
@@ -1193,7 +1331,10 @@ No endpoint requires authentication.
 | GET | `/docs`, `/redoc`, `/openapi.json` | FastAPI built-in | - | - |
 | POST | `/api/users/register` | `users.register` | `AuthService.register` (`signup_screen.dart`) | - |
 | POST | `/api/users/login` | `users.login` | `AuthService.login` (`login_screen.dart`) | - |
-| GET | `/api/users/{user_id}` | `users.get_user` | `AuthService.fetchUser` (defined; no screen calls it - grep) | - |
+| POST | `/api/users/logout` | `users.logout` | React `signOut` | - |
+| GET | `/api/favorites` | `favorites.list_favorites` | React `fetchFavorites` | - |
+| PUT | `/api/favorites/{card_id}` | `favorites.add_favorite` | React `addFavorite` | - |
+| DELETE | `/api/favorites/{card_id}` | `favorites.remove_favorite` | React `removeFavorite` | - |
 | POST | `/api/processing/submit-file` | `processing.submit_file` | `ProcessingService.submitVideoFile` (`ai_video_upload.dart`) | yes |
 | POST | `/api/processing/submit-url` | `processing.submit_url` | `ProcessingService.submitVideoUrl` (defined; no screen calls it - grep) | yes |
 | GET | `/api/processing/status/{job_id}` | `processing.job_status` | `ProcessingService.getStatus` (`ai_processing_screen.dart`) | yes |
@@ -1202,8 +1343,12 @@ No endpoint requires authentication.
 | GET | `/api/processing/clips/{job_id}/{file_name}` | `processing.job_clip` | `ClipVideoPlayer` (`clip_video_player.dart`) | yes |
 | GET | `/api/matches` | `processing.get_matches` | `ApiService.fetchRecentMatches` (home, predictions, highlights) | - |
 | GET | `/api/matches/{match_id}` | `processing.get_match_summary` | `ApiService.fetchMatchSummary` (`ai_match_summary.dart`, highlights) | - |
+| DELETE | `/api/matches/{match_id}` | `history.delete_match` | React match cards | - |
+| DELETE | `/api/batches/{batch_id}` | `history.delete_batch` | React combined match cards | - |
 | GET | `/api/teams` | `teams.list_teams` | `ProcessingService.listTeams` | yes |
 | GET | `/api/features` | `features.list_features` | `FeatureService.load` | - |
+| GET | `/api/players/roster` | `players.list_photo_players` | - | - |
+| GET | `/api/players/roster-teams` | `players.list_player_teams` | - | - |
 | GET | `/api/players/{player_id}/reference-images` | `players.list_reference_images` | - | - |
 | POST | `/api/players/{player_id}/reference-images` | `players.add_reference_images` | - | - |
 | DELETE | `/api/players/{player_id}/reference-images/{image_id}` | `players.delete_reference_image` | - | - |
@@ -1238,13 +1383,9 @@ check on both); 422 validation. Writes a `users` row and a `user_logs` row
 Request (`LoginRequest`): `email` (`Email`), `password` (`Password`).
 Response: same `AuthResponse` shape with `"message": "Login successful."`.
 Errors: 401 `"Invalid email or password."`. Writes `user_logs`
-(`action="login"`). No token or session is issued; the app keeps the user id
-locally (`SessionService.saveLogin`).
-
-#### `GET /api/users/{user_id}` -> 200
-
-Response (`UserResponse`): `{"userId": 7, "username": "sam", "email": "sam@example.com"}`.
-Errors: 404 `"User not found."`.
+(`action="login"`). When `favorite_matches_backend` is enabled, login also returns
+`favoriteToken`. The React client sends it as a bearer token on database favorites
+and logout requests. Logout revokes that session and leaves saved cards intact.
 
 ### 5.3 Processing (`backend/routers/processing.py`)
 
@@ -1354,6 +1495,38 @@ Query: `user_id` (int, optional). Ordered by `match_date` descending.
 No team names or scores in this list. The app always sends `user_id`; when
 nobody is logged in `ApiService.fetchRecentMatches` sends `user_id=1`.
 
+#### Favorite matches in React
+
+The Favorites tab reuses the History screen. A single card uses `match:<id>`
+and a combined card uses `batch:<id>`. The server chooses the owner in
+[`favorite_owner`](../backend/routers/favorites.py).
+
+- With `authentication` off, `guest_favorites_backend` enables one list for all guests.
+  The first request creates the reserved Footy Guest row in `users`. Each later
+  request looks up the same ID. Guests need no token. The reserved account cannot
+  sign in. Guest uploads still leave `matches.user_id` equal to `NULL`.
+- With `authentication` on, `favorite_matches_backend` enables a personal SQL list.
+  Sign in to get a token. Missing or expired sessions return 401.
+- For either SQL list, GET returns the card IDs. PUT checks the ID against History.
+  DELETE removes only the selected favorite for that list. Both writes return the
+  updated list. Permanent deletion from History clears that card for all users.
+- If the SQL switch for the current mode is off, the API returns 403. React uses
+  the separate browser list when `favorite_matches` is on and hides Favorites when
+  it is off. Switching storage keeps the existing lists separate.
+
+#### Deleting a saved card in React
+
+Home and Match History share `DeleteMatchButton`. The local history is shared across logins.
+The `delete_match` switch controls both the button and the DELETE routes. Each successful
+request returns 204. Disabled deletion returns 403, a missing record returns 404, and a
+busy or mismatched match returns 409. A video belonging to a batch must be deleted through its batch.
+
+The server checks each included job ID and uses one SQL transaction for the selected card.
+It preserves roster data and media files. During batch deletion, `state.json` is renamed
+to `state.deleted` until SQL commits. A rollback restores the file. On success, the marker
+is emptied and keeps previously hidden duplicates out of shared history. Startup checks SQL
+to finish or undo an interrupted change. The React list removes the card only after success.
+
 #### `GET /api/matches/{match_id}` -> 200
 
 The match summary the app renders. Errors: 404 `"Match not found."`.
@@ -1443,11 +1616,15 @@ has been seeded (section 6.6).
 
 ### 5.6 Players' reference images (`backend/routers/players.py`)
 
-For naming players by appearance (re-identification). No app screen uses these
-yet; the CLI equivalent is `scripts/enroll_player.py`.
+In React, **Home → Player photos** loads the current roster each time the
+page opens. The `player_reference_images` switch controls the page. Hiding it
+leaves the stored images and detection pipeline unchanged. The CLI equivalent
+is `scripts/enroll_player.py`.
 
 | Endpoint | Request | Response | Errors |
 | --- | --- | --- | --- |
+| `GET /api/players/roster` | - | One row per player with a team and shirt number. Each row contains `id`, `name`, `number` and `team`. | - |
+| `GET /api/players/roster-teams` | - | List of distinct `name`, `teamId` and `team` values from the current database roster | - |
 | `GET /api/players/{player_id}/reference-images` | - | `{"player_id", "team", "jersey_no", "name", "images": [<image id>], "max_images": 10}` | 404 player not found; 422 `"The player needs a team and a shirt number first."` |
 | `POST /api/players/{player_id}/reference-images` -> 201 | multipart `images` (1-10 files, each <= 10 MB) | the listing plus `"stored": <n>`, `"rejected": [<file names with no player found>]` | 422 count out of range / no player found / gallery error; 413 image > 10 MB; 415 unreadable image |
 | `DELETE /api/players/{player_id}/reference-images/{image_id}` -> 204 | - | empty | 404 `"Image not found."` |
@@ -1507,9 +1684,15 @@ are the SQL Server types the mappings produce (`String(n)` -> `VARCHAR(n)`,
 | `email` | VARCHAR(150) | no | UNIQUE, indexed | stored lower-case by `register` |
 | `password_hash` | VARCHAR(255) | no | | bcrypt |
 
-Relationships: `matches` (1-N), `logs` (1-N). Written by `users.register` and
-`app.seed_demo_user`; read by `users.login`, `users.get_user`,
-`_persist_match` (checks the `user_id` exists, else stores NULL).
+Relationships include `matches` (1-N) and `logs` (1-N). `users.register` writes the user.
+`users.login` reads the account. `_persist_match` checks that the user ID exists and otherwise stores NULL.
+
+#### `favorites` and `favorite_sessions`
+
+The primary key of `favorites` is the pair `(user_id, card_id)`. The same user can
+save each card once. `favorite_sessions` holds the token hash, the user ID and a
+30-day expiry. Both tables reference `users.user_id`. Expired sessions are rejected
+on every request and cleared at the next database-enabled login.
 
 #### `user_logs` (`UserLog`)
 
@@ -1593,12 +1776,14 @@ Relationships: `plays`, `events` (both cascade `all, delete-orphan`).
 | `event_id` | INT | no | PK | |
 | `match_id` | INT | no | FK `matches.match_id` | |
 | `event_type` | VARCHAR(50) | no | | raw type: `goal`, `foul`, `pass`, ... (lower-case) |
-| `event_name` | VARCHAR(150) | yes | | `event_type.replace("_"," ").title()` e.g. `Yellow Card` |
 | `description` | VARCHAR(500) | yes | | 4.10, truncated to 500 |
 | `video_path` | VARCHAR(500) | yes | | the clip URL (`clip_url`, else `clip_path`); NULL without a clip |
 | `time_seconds` | FLOAT | yes | | `frame / fps` of the source |
 | `clip_start_seconds` | FLOAT | yes | | added by `ensure_schema` |
 | `clip_end_seconds` | FLOAT | yes | | added by `ensure_schema` |
+
+The match summary API builds `eventName` from `event_type` when it reads a match.
+For example, `yellow_card` becomes `Yellow Card`.
 
 Note `description` is VARCHAR, not NVARCHAR: player names with characters
 outside the server's code page are stored correctly in
@@ -2000,7 +2185,6 @@ verify on a device.
 | Service method | HTTP | Timeout | Returns on error |
 | --- | --- | --- | --- |
 | `AuthService.register/login` | POST JSON | 20 s | `AuthResult(success: false, message: <detail or "Unable to reach ...">)` |
-| `AuthService.fetchUser` | GET | 20 s | `null` |
 | `ProcessingService.submitVideoFile` | POST multipart (`video`, `user_id`) via `_ProgressMultipartRequest` | none | `null`, `lastError` set |
 | `ProcessingService.submitVideoUrl` | POST JSON | 90 s | `null` |
 | `ProcessingService.getStatus/getResult` | GET | 60 s | `null` |
@@ -2122,8 +2306,8 @@ Example: `corner`.
    `CORNER — <team>`.
 5. **Clip it (optional).** Add `"corner"` to `CLIP_EVENT_TYPES` and to
    `EVENT_PRIORITY` in `highlights/segments.py`.
-6. **Persist it.** Nothing to do: `_persist_match` stores any event type, with
-   `event_name` `"Corner"` and one occurrence per actor with its `role`.
+6. **Persist it.** `_persist_match` stores `corner` in `event_type` and one
+   occurrence per actor with its `role`. The API returns `"Corner"` as `eventName`.
 7. **Show it in the app.** Nothing is required (generic title). Optional:
    `_eventTitle`, icon/colour in `ai_match_summary.dart`; `_highlightType` in
    `api_service.dart`; `_filterLabels` in `match_highlights_list.dart`. If the
@@ -2652,10 +2836,21 @@ traced by reading, not observed on a device or a live database.
 
 `refresh_player_samples` in `features.yaml` enables the Refresh player button on single-video and batch team confirmation. `src/components/PlayerSample.jsx` cycles through the existing `sample_images` returned by kit detection, with `sample_image` as fallback. The button appears only when multiple photos exist, preserves the entered team name, and wraps to the first photo. This matches the upstream Another player control; it does not rerun OCR or modify saved event identities. Refresh the screen after changing the switch.
 
+
 ### Offline written summaries (React)
+
+When `summary_team_filter` is enabled, both the match and batch written-summary endpoints accept an optional `?team=Argentina` query. The backend limits events to the selected team before choosing incidents in each clip. It omits full-match score comparisons for these requests. Omitting the parameter selects All Teams.
+
+With `save_written_summary` on, opening a match or changing team calls `GET /api/matches/{match_id}/written-summary` or `GET /api/batches/{batch_id}/written-summary`. The response contains `summary` as a paragraph or null. GET never invokes Ollama. POST generates the text before starting a short write transaction. A successful regeneration updates the existing `summary_id`. With the switch off, GET returns null and POST only returns the generated text.
+
+SQL Server stores one shared row in `match_summaries` per card and team. Exactly one of `match_id` and `batch_id` is populated. A null team means All Teams. SQL Server enforces uniqueness across these three columns. Match deletion cascades through the foreign key. The batch delete transaction removes the combined summaries alongside its clips. Removing a favorite leaves summaries alone.
 
 `POST /api/matches/{match_id}/written-summary` accepts no body and returns `match_id`, `model` and `summary`. It reads the same saved match as the existing summary endpoint and closes the database session before generation. It selects up to three incidents, prioritizing goals, fouls, cards and penalties, and presents them in chronological order. Ollama receives event types, the associated teams and named players. Missing identities are sent as null.
 
 The system prompt asks Ollama for one present-tense commentary sentence per incident. It describes known scorers and foulers directly and leaves missing identities unspecified. FastAPI inserts saved timestamps in seconds, introduces the teams and adds a conclusion about the scoring or events in that spell of play. A single incident gets its own timing sentence. React displays the four or five sentences in one paragraph.
 
 The synchronous route calls the loopback Ollama chat API on port 11434 using `gemma3:4b` with a 180-second read timeout. Install/pull the model on the backend computer. Empty event lists return a fixed message. A busy generator returns 429, unavailable service or model returns 503, an inference error or invalid reply returns 502, and a timeout returns 504. A missing match returns 404. The recap is generated on demand.
+
+### Team confirmation photos
+
+Upload calibration calls kit_color_bgr with for_confirmation=True to retain bright and neutral shirt panels. rank_team_samples scores crops by presentation quality and distance to the median kit appearance, preferring frames where players from both clusters appear. Match-time track assignment uses its existing color estimator.

@@ -121,6 +121,17 @@ class GoalRoleTests(unittest.TestCase):
 
 
 class FoulRoleTests(unittest.TestCase):
+    def test_replay_names_defender_after_the_penalty_award(self):
+        for replay in ("van Dijk had a tug", "van Dijk hadatog",
+                       "van Dijk had a little flick and the striker went tumbling"):
+            words = say("Bellingham has won a penalty " + replay, 10)
+            role = foul_roles(10, find_mentions(words, SQUADS))["fouler"]
+            self.assertEqual(role["player_name"], "Virgil van Dijk")
+
+    def test_attacking_flick_is_not_evidence_of_a_foul(self):
+        words = say("Bellingham had a little flick to cross", 10)
+        self.assertIsNone(foul_roles(10, find_mentions(words, SQUADS))["fouler"])
+
     def test_illegal_hold_names_offender(self):
         squads = {1: [{"jersey_no": 22, "name": "Nathan Collins"}]}
         words = say('held up there by Nathan Collins illegally so', 10)

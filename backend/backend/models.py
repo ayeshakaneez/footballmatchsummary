@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Unicode, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Unicode, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -20,6 +20,22 @@ class User(Base):
 
     matches: Mapped[list["Match"]] = relationship(back_populates="user")
     logs: Mapped[list["UserLog"]] = relationship(back_populates="user")
+
+
+class Favorite(Base):
+    __tablename__ = "favorites"
+
+    # One entry per account and history card, including a whole batch.
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"), primary_key=True)
+    card_id: Mapped[str] = mapped_column(String(50), primary_key=True)
+
+
+class FavoriteSession(Base):
+    __tablename__ = "favorite_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.user_id"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class Team(Base):
@@ -95,6 +111,23 @@ class Match(Base):
     )
 
 
+class MatchSummary(Base):
+    __tablename__ = "match_summaries"
+
+    summary_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # A single video uses match_id. A combined card uses batch_id instead.
+    match_id: Mapped[int | None] = mapped_column(ForeignKey("matches.match_id", ondelete="CASCADE"))
+    batch_id: Mapped[str | None] = mapped_column(String(36))
+    team: Mapped[str | None] = mapped_column(Unicode(100))  # NULL means All Teams.
+    summary_text: Mapped[str] = mapped_column(Unicode())
+
+    __table_args__ = (
+        CheckConstraint("(match_id IS NULL AND batch_id IS NOT NULL) OR "
+                        "(match_id IS NOT NULL AND batch_id IS NULL)"),
+        UniqueConstraint("match_id", "batch_id", "team", name="uq_match_summary_team"),
+    )
+
+
 class Play(Base):
     __tablename__ = "plays"
 
@@ -114,7 +147,6 @@ class Event(Base):
     event_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     match_id: Mapped[int] = mapped_column(ForeignKey("matches.match_id"), nullable=False)
     event_type: Mapped[str] = mapped_column(String(50), nullable=False)
-    event_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     video_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     time_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)

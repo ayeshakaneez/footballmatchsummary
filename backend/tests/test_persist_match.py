@@ -7,8 +7,12 @@ its schema.
 """
 
 import sys
+import tempfile
 import types
 import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
@@ -62,6 +66,69 @@ class PersistMatchTests(unittest.TestCase):
             "team_b_name": "Atletico",
             "team_b_color": "#D71920",
         }
+
+    def test_separate_reels_are_optional_for_saved_events(self):
+        job = self._job()
+        events = [{"event": "goal", "frame": 100}, {"event": "foul", "frame": 500}]
+        mid = processing._persist_match(job, events, 25)
+        with tempfile.TemporaryDirectory() as folder, _fake_database.SessionLocal() as db:
+            directory = Path(folder) / job["job_id"]
+            directory.mkdir()
+            (directory / "goals.mp4").write_bytes(b"goal")
+            with patch.object(processing, "CLIP_DIR", Path(folder)), patch.object(processing, "separate_reels_enabled") as enabled:
+                enabled.return_value = True
+                summary = processing.get_match_summary(mid, db)
+                self.assertTrue(summary["separateGoalFoulReels"])
+                urls = {event["eventType"]: event["typeReelUrl"] for event in summary["events"]}
+                self.assertEqual(urls, {"goal": f"/api/processing/clips/{job['job_id']}/goals.mp4", "foul": None})
+                enabled.return_value = False
+                summary = processing.get_match_summary(mid, db)
+                self.assertFalse(summary["separateGoalFoulReels"])
+                self.assertTrue(all(event["typeReelUrl"] is None for event in summary["events"]))
+                self.assertTrue((directory / "goals.mp4").is_file())
+
+    def test_match_day_shirt_links_the_right_player_across_seasons(self):
+        from backend.match_lineups import validate_teams
+        fixture = validate_teams("world-cup-2022-final", "France", "Argentina")
+        job = dict(self._job(), team_a_name="France", team_b_name="Argentina", match_lineup=fixture)
+        with _fake_database.SessionLocal() as db:
+            france = models.Team(team_name="France")
+            db.add(france)
+            db.flush()
+            db.add_all([models.Player(team_id=france.team_id, jersey_no=7, name="Ousmane Dembele"),
+                        models.Player(team_id=france.team_id, jersey_no=11, name="Another player")])
+            db.commit()
+        actor = {"role": "fouler", "team_name": "France", "jersey_number": 11, "player_name": "Ousmane Dembele"}
+        mid = processing._persist_match(job, [{"event": "foul", "scorer": actor, "actors": [actor]}], 25)
+        with _fake_database.SessionLocal() as db:
+            summary = processing.get_match_summary(mid, db)
+            self.assertEqual(summary["events"][0]["jerseyNumber"], 11)
+            self.assertIn("#11 Ousmane Dembele", summary["events"][0]["description"])
+            self.assertEqual(summary["players"][0]["jerseyNo"], 11)
+            linked = db.get(models.Player, summary["occurBy"][0]["playerId"])
+            self.assertEqual((linked.name, linked.jersey_no), ("Ousmane Dembele", 7))
+
+    def test_history_groups_existing_batches_without_exposing_partial_or_excluded_chunks(self):
+        from backend.routers import batches
+        states = {
+            'first': {'batch_id': 'first', 'created_at': '2026-06-01T10:00:00+00:00',
+                      'user_id': 1, 'status': 'completed',
+                      'chunks': [{'job_id': 'one', 'result': {'match_id': 1}},
+                                 {'job_id': 'two', 'result': {'match_id': 2}},
+                                 {'job_id': 'unused', 'excluded': True, 'result': {'match_id': 3}}]},
+            'pending': {'batch_id': 'pending', 'created_at': '2026-06-01T11:00:00+00:00',
+                        'user_id': 2, 'status': 'assembling', 'chunks': [{'job_id': 'pending-job'}]},
+        }
+        with _fake_database.SessionLocal() as db, patch.object(batches, 'STATES', states):
+            for mid, job, user in [(1, 'one', 1), (2, 'two', 1), (3, 'unused', 1),
+                                   (4, 'pending-job', 2), (5, 'single', 2)]:
+                db.add(models.Match(match_id=mid, user_id=user, job_id=job, match_date=datetime(2026, 6, 1, 12)))
+            db.commit()
+            history = processing.match_history(None, db)
+            self.assertEqual([(h.get('matchId'), h.get('batchId')) for h in history], [(5, None), (None, 'first')])
+            self.assertEqual(processing.match_history(1, db), [history[1]])
+            self.assertEqual(processing.match_history(2, db), [history[0]])
+            self.assertEqual(len(processing.get_matches(None, db)), 5)
 
     def test_pass_stores_both_players_and_uses_roster_names(self):
         events = [
@@ -145,7 +212,9 @@ class PersistMatchTests(unittest.TestCase):
         with _fake_database.SessionLocal() as db:
             event = db.scalar(select(models.Event).where(models.Event.match_id == match_id))
             self.assertEqual(event.event_type, "yellow_card")
-            self.assertEqual(event.event_name, "Yellow Card")
+            self.assertNotIn("event_name", models.Event.__table__.columns)
+            summary = processing.get_match_summary(match_id, db)
+            self.assertEqual(summary["events"][0]["eventName"], "Yellow Card")
             occurrence = db.scalar(select(models.Occurrence).where(models.Occurrence.event_id == event.event_id))
             self.assertIsNone(occurrence.detected_team_name)
             self.assertIsNone(occurrence.player_id)

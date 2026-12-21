@@ -34,7 +34,6 @@ try {
     Invoke-Checked -Program $venvPython -Arguments @((Join-Path $PSScriptRoot 'init_database.py'))
     Push-Location $checkout
     try { Invoke-Checked -Program $venvPython -Arguments @('-m', 'scripts.seed_roster') } finally { Pop-Location }
-    Invoke-Checked -Program $venvPython -Arguments @((Join-Path $PSScriptRoot 'export_roster.py'))
     Invoke-Checked -Program $venvPython -Arguments @((Join-Path $PSScriptRoot 'verify_frontend.py'))
     Invoke-Checked -Program 'node' -Arguments @('--experimental-vm-modules', '--test', 'tests/api.test.mjs')
     Invoke-Checked -Program 'npm.cmd' -Arguments @('run', 'build')

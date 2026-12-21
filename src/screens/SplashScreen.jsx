@@ -1,46 +1,47 @@
-import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { Navigate, useOutletContext } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
 
-const SplashScreen = () => {
-  const navigate = useNavigate();
-  const [progress, setProgress] = useState(0);
-  const animationRef = useRef();
+// Edit here to change how long the welcome screen stays open. 1000 ms = 1 second.
+const splashDurationMs = 3000;
+
+export default function SplashScreen() {
+  const flags = useOutletContext();
+  const [finished, setFinished] = useState(false);
+  const [percent, setPercent] = useState(0);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      navigate('/signin');
-    }, 3000);
-
     const startTime = Date.now();
-    const duration = 3000;
-    const targetProgress = 0.65;
+    const timer = setTimeout(() => setFinished(true), splashDurationMs);
 
-    const animate = () => {
-      const elapsed = Date.now() - startTime;
-      const newProgress = Math.min(targetProgress * (elapsed / duration), targetProgress);
-      setProgress(newProgress);
-      
-      if (elapsed < duration) {
-        animationRef.current = requestAnimationFrame(animate);
-      }
-    };
-    
-    animationRef.current = requestAnimationFrame(animate);
+    // The splash animation fills the bar up to 65% before the next screen opens.
+    function updateProgress() {
+      const elapsedMs = Date.now() - startTime;
+      const fraction = Math.min(elapsedMs / splashDurationMs, 1);
+      setPercent(65 * fraction);
+      if (elapsedMs < splashDurationMs) frame = requestAnimationFrame(updateProgress);
+    }
 
+    let frame = requestAnimationFrame(updateProgress);
+
+    // Stop the timer and animation when the screen closes.
     return () => {
       clearTimeout(timer);
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-      }
+      cancelAnimationFrame(frame);
     };
-  }, [navigate]);
+  }, []);
+
+  // Wait for both the timer and the settings. Guests go straight to Home.
+  if (finished && flags) {
+    if (flags.authentication === false) return <Navigate to="/home" />;
+    return <Navigate to="/signin" />;
+  }
 
   return (
     <div style={styles.container}>
       <div style={styles.circle1} />
       <div style={styles.circle2} />
-      
+
       <div style={styles.content}>
         <div style={styles.logoContainer}>
           <div style={styles.logoOuter}>
@@ -59,7 +60,7 @@ const SplashScreen = () => {
             </div>
           </div>
         </div>
-        
+
         <div style={styles.textContainer}>
           <h1 style={styles.title}>
             <span style={styles.titleFooty}>Footy</span>
@@ -67,26 +68,27 @@ const SplashScreen = () => {
           </h1>
           <p style={styles.subtitle}>Smart Football Analytics</p>
         </div>
-        
+
         <div style={styles.progressContainer}>
           <div style={styles.progressHeader}>
             <span style={styles.progressLabel}>INITIALIZING ENGINE</span>
-            <span style={styles.progressPercent}>{Math.round(progress * 100)}%</span>
+            <span style={styles.progressPercent}>{Math.round(percent)}%</span>
           </div>
           <div style={styles.progressBar}>
-            <div style={{...styles.progressFill, width: `${progress * 100}%`}} />
+            <div style={{ ...styles.progressFill, width: percent + '%' }} />
           </div>
         </div>
       </div>
-      
+
       <div style={styles.footer}>
         <p style={styles.poweredBy}>POWERED BY ADVANCED DATA</p>
         <div style={styles.footerLine} />
       </div>
     </div>
   );
-};
+}
 
+// #region Appearance (collapse this in VS Code when studying the logic)
 const styles = {
   container: {
     backgroundColor: AppColors.backgroundLight,
@@ -241,5 +243,4 @@ const styles = {
     margin: '0 auto',
   },
 };
-
-export default SplashScreen;
+// #endregion

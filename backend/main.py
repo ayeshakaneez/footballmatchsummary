@@ -333,6 +333,9 @@ def _first_choice_keeper(squad):
     keepers = [p for p in squad or [] if str(p.get("position") or "").upper() == "GK" and p.get("jersey_no") is not None]
     if not keepers:
         return None
+    for keeper in keepers:
+        if keeper.get("starting_keeper"):
+            return keeper
     return next((k for k in keepers if int(k["jersey_no"]) == 1), min(keepers, key=lambda k: int(k["jersey_no"])))
 
 
@@ -546,6 +549,10 @@ def _name_keepers(events, team_squads, team_names):
             keeper = _first_choice_keeper(team_squads.get(int(actor.get("team_id") or 0)))
             if keeper is None:
                 continue
+            if (keeper.get("starting_keeper") and event.get("event") == "goal"
+                    and actor.get("team_id") == (event.get("scorer") or {}).get("team_id")):
+                # This track is on the scoring side. The lineup cannot identify the opposing keeper here.
+                continue
             actor.update({
                 "jersey_number": int(keeper["jersey_no"]),
                 "player_name": keeper.get("name"),
@@ -594,7 +601,9 @@ def _build_identity_tracker(args, team_names, fps, squads=None):
     from identity import DEFAULT_REID_WEIGHTS, GALLERY_DIR, IdentityTracker, PlayerGallery, ReidEmbedder
 
     gallery = PlayerGallery(getattr(args, "player_gallery_dir", None) or GALLERY_DIR)
-    enrolled = {team_id: gallery.members(name) for team_id, name in team_names.items()}
+    # Gallery photos are indexed by the current season's shirt numbers.
+    enrolled = {team_id: [] if getattr(args, "match_lineup", False) else gallery.members(name)
+                for team_id, name in team_names.items()}
     squads = squads or {team_id: squad_for(name) for team_id, name in team_names.items()}
     if not any(enrolled.values()) and not any(squads.values()):
         return None
@@ -920,12 +929,12 @@ def _actor_label(actor):
     return label
 
 
-def describe_event(event):
+def describe_event(event, allow_current_roster=True):
     """One line for the console summary and the stored description."""
     event_type = str(event.get("event", "event")).lower()
     if event_type == "goal":
         scorer = dict(event.get("scorer") or {})
-        if not scorer.get("player_name") and not scorer.get("unconfirmed"):
+        if allow_current_roster and not scorer.get("player_name") and not scorer.get("unconfirmed"):
             scorer["player_name"] = _roster_name(scorer.get("team_name"), scorer.get("jersey_number"))
         text = format_goal_event({**event, "scorer": scorer})
         score_after = (event.get("details") or {}).get("score_after")
@@ -1565,7 +1574,7 @@ def process_video(args, progress_cb=None):
     _name_keepers(pending_events, team_squads, team_names)
     apply_name_switches(pending_events, config)
     for event in pending_events:
-        event["description"] = describe_event(event)
+        event["description"] = describe_event(event, allow_current_roster=not getattr(args, "match_lineup", False))
 
     # One clip per passage of play, cut at the camera shots, with the source
     # audio; the reel joins them.
@@ -1580,6 +1589,7 @@ def process_video(args, progress_cb=None):
                 boundaries=scenes.boundaries,
                 total_frames=total_frames,
                 reel=not getattr(args, "no_highlight_reel", False),
+                separate_goal_foul_reels=config.separate_goal_foul_reels,
             )
     else:
         # features.yaml highlight_clips: no - events are stored without clips.

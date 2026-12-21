@@ -18,10 +18,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sqlalchemy import select  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
 from backend.database import Base, SessionLocal, engine  # noqa: E402
-from backend.models import Team  # noqa: E402
 from backend.roster import SeedStats, load_roster_files, seed_roster  # noqa: E402
 from backend.schema import ensure_schema  # noqa: E402
 
@@ -29,28 +28,39 @@ from backend.schema import ensure_schema  # noqa: E402
 def _report() -> int:
     """Print every team and its squad, so wrong numbers are easy to spot."""
     with SessionLocal() as db:
-        teams = db.scalars(select(Team).order_by(Team.team_name)).all()
+        teams = db.execute(text("""
+            SELECT team_id, team_name, short_code
+            FROM teams
+            ORDER BY team_name
+        """)).mappings().all()
         if not teams:
             print("no teams in the database yet - run the seeder without --report")
             return 0
 
         for team in teams:
-            aliases = sorted(alias.alias for alias in team.aliases)
-            code = team.short_code or "---"
-            print(f"\n{team.team_name}  [{code}]  (team_id={team.team_id})")
+            team_id = team["team_id"]
+            aliases = sorted(db.execute(
+                text("SELECT alias FROM team_aliases WHERE team_id = :team_id"),
+                {"team_id": team_id},
+            ).scalars())
+            code = team["short_code"] or "---"
+            print(f"\n{team['team_name']}  [{code}]  (team_id={team_id})")
             print(f"  aliases: {', '.join(aliases) if aliases else '(none)'}")
 
-            squad = sorted(
-                team.players, key=lambda player: (player.jersey_no is None, player.jersey_no or 0)
-            )
+            squad = db.execute(text("""
+                SELECT jersey_no, name
+                FROM players
+                WHERE team_id = :team_id
+                ORDER BY CASE WHEN jersey_no IS NULL THEN 1 ELSE 0 END, jersey_no
+            """), {"team_id": team_id}).mappings().all()
             if not squad:
                 print("  squad:   (empty)")
                 continue
             for player in squad:
-                number = "--" if player.jersey_no is None else f"{player.jersey_no:>2}"
+                number = "--" if player["jersey_no"] is None else f"{player['jersey_no']:>2}"
                 # An unnamed row is a number the pipeline read off a shirt with
                 # no roster entry to match it - exactly what seeding fixes.
-                print(f"  #{number}  {player.name or '(unnamed slot)'}")
+                print(f"  #{number}  {player['name'] or '(unnamed slot)'}")
     return 0
 
 

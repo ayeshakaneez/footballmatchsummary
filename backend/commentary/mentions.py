@@ -216,6 +216,28 @@ def _cues(tokens: Sequence[str], markers_from: int = 0) -> List[str]:
     return found
 
 
+def _describes_penalty_contact(words, tokens, start, end):
+    """The commentator names the defender, then describes the contact on replay."""
+    nearby = tokens[max(0, start - 24):start]
+    if "penalty" not in nearby:
+        return False
+    penalty_index = start - 1 - nearby[::-1].index("penalty")
+    if words[start].start - words[penalty_index].start > 12:
+        return False
+    before_award = tokens[max(0, penalty_index - 3):penalty_index]
+    if any(word in before_award for word in ("no", "not", "never", "area", "spot")):
+        return False
+    following = tokens[end:end + 10]
+    if not following or words[end].start - words[end - 1].end > 2:
+        return False
+    # Only match immediately after the named player. Whisper sometimes writes
+    # "had a tug" as one word with a misheard vowel over the crowd.
+    if re.match(r"^(?:had|has)\s*a\s*(?:little\s*)?t[uoa]g\b", " ".join(following)):
+        return True
+    return (following[:4] == ["had", "a", "little", "flick"]
+            and any(word in following[4:] for word in ("tumbling", "fell", "down")))
+
+
 def find_mentions(words: Sequence[Word], squads: Dict[int, Sequence[dict]]) -> List[Mention]:
     """Every place a squad player is named, longest match first, no overlaps."""
     keys = build_keys(squads)
@@ -319,6 +341,9 @@ def find_mentions(words: Sequence[Word], squads: Dict[int, Sequence[dict]]) -> L
                 for c in candidates
             ]
         end = i + best_len
+        after = _cues(flat[end:end + CUE_WINDOW], markers_from=CUE_WINDOW)
+        if len(candidates) == 1 and _describes_penalty_contact(words, flat, i, end):
+            after.append("foul")
         mentions.append(Mention(
             start=words[i].start,
             end=words[end - 1].end,
@@ -326,7 +351,7 @@ def find_mentions(words: Sequence[Word], squads: Dict[int, Sequence[dict]]) -> L
             candidates=candidates,
             word_index=i,
             cues_before=_cues(flat[max(0, i - CUE_WINDOW):i], markers_from=min(i, CUE_WINDOW) - 1),
-            cues_after=_cues(flat[end:end + CUE_WINDOW], markers_from=CUE_WINDOW),
+            cues_after=after,
         ))
         i = end
     return mentions

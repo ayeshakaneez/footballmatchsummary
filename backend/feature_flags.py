@@ -26,8 +26,8 @@ class Feature:
     label: str
     default: bool
     # Event types ("event" values in the pipeline, events.event_type in the
-    # database) this switch shows in the app. Empty for switches that only
-    # change how the analysis works.
+    # database) this switch shows in the app. Leave empty when the switch
+    # controls a screen or setting without adding event types.
     event_types: Tuple[str, ...] = ()
 
 
@@ -36,11 +36,17 @@ class Feature:
 # plus the 2026-11-07 double checks (foul_double_check, card_double_check),
 # which are on by default.
 FEATURES: Tuple[Feature, ...] = (
+    Feature("authentication", "Show Sign In, Sign Up and Logout", True),
     Feature("refresh_player_samples", "Refresh player photos during team confirmation", True),
     Feature("batch_uploads", "Multiple-video uploads", True),
     Feature("detect_goals", "Goals", True, ("goal",)),
     Feature("goal_scorer_name", "Goal scorer name", True),
     Feature("assister_name", "Assist name", True),
+    Feature("show_assister_on_goal", "Assister under each goal on Match Summary", False),
+    Feature("summary_team_filter", "Filter Match Summary by team", False),
+    Feature("summary_team_chips", "Team chips in the Match Summary header", False),
+    Feature("save_written_summary", "Save written summaries in the database", True),
+    Feature("show_goal_build_up", "Last three connected passes before each goal", False),
     Feature("score_jump_goals", "Two goals in one score change", False),
     Feature("detect_shots", "Shots on target", False, ("shot",)),
     Feature("detect_saves", "Saves", False, ("save",)),
@@ -53,11 +59,35 @@ FEATURES: Tuple[Feature, ...] = (
     Feature("detect_crosses", "Crosses", False, ("cross",)),
     Feature("detect_passes", "Passes", False, ("pass",)),
     Feature("passer_name", "Passer and receiver names", False),
+    Feature("show_pass_count", "Pass totals by team on Match Summary", False),
+    Feature("show_pass_details", "Passer and receiver on Match Summary", False),
     Feature("detect_corners", "Corners", False, ("corner",)),
     Feature("detect_offsides", "Offsides", False, ("offside",)),
     Feature("detect_free_kicks", "Free kicks", False, ("free_kick",)),
     Feature("detect_substitutions", "Substitutions", False, ("substitution",)),
     Feature("highlight_clips", "Highlight clips", True),
+    Feature("team_performance", "Team performance", True),
+    Feature("player_performance", "Player performance", True),
+    Feature("performance_search", "Performance search and dropdown", True),
+    Feature("performance_include_assisters", "Include saved assists in player performance", False),
+    Feature("team_performance_chart", "Team goals and fouls chart", True),
+    Feature("player_performance_chart", "Player goals and fouls chart", True),
+    Feature("show_teams_initially", "Open with the team list", False),
+    Feature("show_team_chart_initially", "Open with the team comparison chart", False),
+    Feature("show_players_initially", "Open with the player list", False),
+    Feature("show_player_chart_initially", "Open with the player comparison chart", False),
+    Feature("player_team_filter", "Filter a player's record by team", True),
+    Feature("player_full_name_match", "Match player records by full name", True),
+    Feature("player_reference_images", "Show Player photos on Home", True),
+    Feature("show_history_events", "Show events in Match History", True),
+    Feature("home_highlights", "Highlights button on Home", False),
+    Feature("all_match_highlights", "All, Goals and Fouls chips", False),
+    Feature("master_highlights", "Master Highlights chip", False),
+    Feature("delete_match", "Delete a saved match", False),
+    Feature("favorite_matches", "Save favorite matches in the browser", True),
+    Feature("favorite_matches_backend", "Save favorite matches in SQL Server", False),
+    Feature("guest_favorites_backend", "Shared SQL favorites for guests", False),
+    Feature("separate_goal_foul_reels", "Separate goal and foul reels", False),
     Feature("commentary_names", "Names from commentary", True),
     Feature("read_scoreboard", "Score graphic reading", True),
     Feature("action_spotting", "Action-spotting model", True),
@@ -136,6 +166,13 @@ def load_features(path: Optional[Path] = None, log: bool = True) -> Dict[str, bo
         for warning in warnings:
             print(f"features.yaml: {warning}")
     return {item["key"]: item["enabled"] for item in details}
+
+
+def separate_reels_enabled(flags: Optional[Dict[str, bool]] = None) -> bool:
+    """Jobs pass their settings. Opening a saved match reads the current switch."""
+    if flags is None:
+        flags = load_features(log=False)
+    return flags.get("highlight_clips", False) and flags.get("separate_goal_foul_reels", False)
 
 
 def visible_event_types(flags: Dict[str, bool]) -> List[str]:

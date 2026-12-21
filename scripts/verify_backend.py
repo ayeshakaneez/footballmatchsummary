@@ -5,13 +5,14 @@ import socket
 import subprocess
 import sys
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from safety import ROOT, prepare_backend
 
 REQUIRED = {
-    "/api/users/{user_id}": "get",
+    "/api/players/roster": "get",
+    "/api/players/roster-teams": "get",
     "/api/features": "get",
     "/api/teams": "get",
     "/api/processing/submit-url": "post",
@@ -20,6 +21,9 @@ REQUIRED = {
     "/health": "get",
     "/api/users/register": "post",
     "/api/users/login": "post",
+    "/api/users/logout": "post",
+    "/api/favorites": "get",
+    "/api/favorites/{card_id}": "put",
     "/api/matches": "get",
     "/api/matches/{match_id}": "get",
     "/api/matches/{match_id}/written-summary": "post",
@@ -67,19 +71,33 @@ def main():
                 missing.append("Match list must return the array expected by the React frontend.")
             teams = request("/api/teams")
             features = request("/api/features")
-            with urlopen(Request(f"http://127.0.0.1:{port}/api/users/login",
-                         data=json.dumps({"email": "demo@footyai.com", "password": "password123"}).encode(),
-                         headers={"Content-Type": "application/json"}), timeout=5) as response:
-                login = json.load(response)
-            user = request("/api/users/" + str(login["user"]["userId"]))
-            gallery = request("/api/players/1/reference-images")
-            if not teams or not features.get("features") or not gallery.get("player_id") or not user:
-                missing.append("Expected seeded teams, feature flags, player gallery and user profile.")
-            if "delete" not in document.get("paths", {}).get("/api/players/{player_id}/reference-images/{image_id}", {}):
-                missing.append("DELETE player reference image route")
+            # Existing installations may have a demo account. New ones use sign-up.
+            demo_login_verified = False
+            try:
+                with urlopen(Request(f"http://127.0.0.1:{port}/api/users/login",
+                             data=json.dumps({"email": "demo@footyai.com", "password": "password123"}).encode(),
+                             headers={"Content-Type": "application/json"}), timeout=5) as response:
+                    login = json.load(response)
+            except HTTPError as error:
+                if error.code != 401:
+                    raise
+            else:
+                demo_login_verified = bool(login.get("user", {}).get("userId"))
+                if not demo_login_verified:
+                    missing.append("Expected a user ID after login.")
+            if not teams or not features.get("features"):
+                missing.append("Expected seeded teams and feature flags.")
+            roster = request("/api/players/roster")
+            gallery_verified = False
+            if roster and {"id", "team", "number", "name"} <= roster[0].keys():
+                player = roster[0]
+                gallery = request(f"/api/players/{player['id']}/reference-images")
+                gallery_verified = gallery.get("player_id") == player["id"]
+            if not gallery_verified:
+                missing.append("Expected a roster player with a matching photo gallery.")
             routes = {path: sorted(method for method in methods if method in {"get", "post", "put", "patch", "delete"})
                       for path, methods in document.get("paths", {}).items()}
-            report = {"health": health, "teamCount": len(teams), "featureCount": len(features["features"]), "demoLoginVerified": True, "playerGalleryVerified": True, "frontendRoutesPresent": not missing, "errors": missing,
+            report = {"health": health, "teamCount": len(teams), "featureCount": len(features["features"]), "demoLoginVerified": demo_login_verified, "playerGalleryVerified": gallery_verified, "frontendRoutesPresent": not missing, "errors": missing,
                       "allBackendRoutes": routes, "existingMatches": len(matches) if isinstance(matches, list) else None,
                       "videoProcessingTested": False,
                       "note": "A real video-processing test remains necessary; route checks do not establish model accuracy or asset availability."}

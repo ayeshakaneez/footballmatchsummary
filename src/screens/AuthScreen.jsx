@@ -1,47 +1,101 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
-import { signUp } from '../services/api';
+import { signIn, signUp } from '../services/api';
 
-const SignUpScreen = () => {
+// Using separate screens resets the form when you switch between them.
+export function SignInScreen() {
+  return <AuthForm isSignUp={false} />;
+}
+
+export function SignUpScreen() {
+  return <AuthForm isSignUp={true} />;
+}
+
+function AuthForm({ isSignUp }) {
   const navigate = useNavigate();
-  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Only the sign-up form needs a name and a second password field.
+  const [name, setName] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [confirmError, setConfirmError] = useState(false);
 
-  const handleSignUp = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    setError('');
+  function changeConfirmation(event) {
+    setConfirmPassword(event.target.value);
     setConfirmError(false);
+    setError('');
+  }
 
-    if (password !== confirmPassword) {
+  // Sign Up sends these three fields to register() in users.py.
+  async function createAccount() {
+    const form = { fullName: name, email: email, password: password };
+    const result = await signUp(form);
+    if (!result.success) {
+      setError(result.message || 'Sign up failed');
+      return;
+    }
+    navigate('/signin');
+  }
+
+  // Sign In sends these two fields to login() in users.py.
+  async function logIn() {
+    const form = { Email: email, Password: password };
+    const result = await signIn(form);
+    if (!result.success) {
+      setError(result.message || 'Invalid email or password');
+      return;
+    }
+    const user = { ...result.user, favoriteToken: result.favoriteToken };
+    localStorage.setItem('user', JSON.stringify(user));
+    navigate('/home');
+  }
+
+  // Both forms start here when the user presses the main button.
+  async function handleSubmit(event) {
+    event.preventDefault();
+
+    if (isSignUp && password !== confirmPassword) {
       setConfirmError(true);
       setError('Passwords do not match.');
       setLoading(false);
       return;
     }
 
-    try {
-      const response = await signUp({ fullName: name, email, password });
-      const data = await response.json();
+    setLoading(true);
+    setError('');
+    setConfirmError(false);
 
-      if (response.ok && data.success) {
-        navigate('/signin');
+    try {
+      if (isSignUp) {
+        await createAccount();
       } else {
-        setError(Array.isArray(data.detail) ? data.detail.map(item => item.msg).join('; ') : data.detail || data.message || 'Sign up failed');
+        await logIn();
       }
-    } catch (err) {
-      console.error('Sign up error:', err);
-      setError('Network error. Please try again.');
+    } catch (error) {
+      if (!error.status) {
+        setError('Network error. Please try again.');
+      } else if (!isSignUp && error.status === 422) {
+        setError('Invalid email or password');
+      } else {
+        setError(error.message);
+      }
     } finally {
       setLoading(false);
     }
-  };
+  }
+
+  let submitLabel = 'Sign In';
+  let switchLabel = 'Sign Up';
+  let switchPage = '/signup';
+  if (isSignUp) {
+    submitLabel = 'Sign Up';
+    switchLabel = 'Sign In';
+    switchPage = '/signin';
+  }
 
   const buttonStyle = {
     width: '100%',
@@ -78,73 +132,61 @@ const SignUpScreen = () => {
             </div>
           </div>
         </div>
-        
+
         <h1 style={styles.title}>
           <span style={styles.titleFooty}>Footy</span>
           <span style={styles.titleAI}>AI</span>
         </h1>
-        <p style={styles.subtitle}>Create Your Account</p>
+        <p style={styles.subtitle}>
+          {isSignUp ? 'Create Your Account' : 'Smart Football Analytics'}
+        </p>
 
-        <form style={styles.form} onSubmit={handleSignUp}>
+        <form style={styles.form} onSubmit={handleSubmit}>
           {error && <div style={styles.error}>{error}</div>}
+
+          {isSignUp && (
+            <div style={styles.inputContainer}>
+              <input type="text" placeholder="Full Name" value={name}
+                onChange={event => setName(event.target.value)} style={styles.input} required />
+            </div>
+          )}
+
           <div style={styles.inputContainer}>
-            <input
-              type="text"
-              placeholder="Full Name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              style={styles.input}
-              required
-            />
+            <input type="email" placeholder="Email" value={email}
+              onChange={event => setEmail(event.target.value)} style={styles.input} required />
           </div>
           <div style={styles.inputContainer}>
-            <input
-              type="email"
-              placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              style={styles.input}
-              required
-            />
+            <input type="password" placeholder="Password" value={password}
+              onChange={event => setPassword(event.target.value)} style={styles.input} required />
           </div>
-          <div style={styles.inputContainer}>
-            <input
-              type="password"
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              style={styles.input}
-              required
-            />
-          </div>
-          <div style={styles.inputContainer}>
-            <input
-              type="password"
-              placeholder="Confirm Password"
-              value={confirmPassword}
-              onChange={(e) => { setConfirmPassword(e.target.value); setConfirmError(false); setError(''); }}
-              style={{
-                ...styles.input,
-                border: confirmError ? '1.5px solid #c62828' : `1px solid ${AppColors.primary}33`,
-              }}
-              required
-            />
-            {confirmError && (
-              <p style={styles.confirmError}>Passwords do not match</p>
-            )}
-          </div>
-          <button type="submit" style={buttonStyle}>Sign Up</button>
+
+          {isSignUp && (
+            <div style={styles.inputContainer}>
+              <input type="password" placeholder="Confirm Password" value={confirmPassword}
+                onChange={changeConfirmation}
+                style={confirmError ? { ...styles.input, border: '1.5px solid #c62828' } : styles.input}
+                required />
+              {confirmError && <p style={styles.confirmError}>Passwords do not match</p>}
+            </div>
+          )}
+
+          <button type="submit" style={buttonStyle}>{submitLabel}</button>
         </form>
 
         <div style={styles.switchContainer}>
-          <p style={styles.switchText}>Already have an account?</p>
-          <button style={styles.switchButton} onClick={() => navigate('/signin')}>Sign In</button>
+          <p style={styles.switchText}>
+            {isSignUp ? 'Already have an account?' : "Don't have an account?"}
+          </p>
+          <button style={styles.switchButton} onClick={() => navigate(switchPage)}>
+            {switchLabel}
+          </button>
         </div>
       </div>
     </div>
   );
-};
+}
 
+// #region Appearance (collapse this in VS Code when studying the logic)
 const styles = {
   container: {
     backgroundColor: AppColors.backgroundLight,
@@ -272,5 +314,4 @@ const styles = {
     cursor: 'pointer',
   },
 };
-
-export default SignUpScreen;
+// #endregion

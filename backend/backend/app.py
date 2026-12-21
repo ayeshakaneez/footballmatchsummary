@@ -1,23 +1,21 @@
 from pathlib import Path
 
-import bcrypt
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import select
 
-from .database import Base, SessionLocal, engine
+from .database import Base, engine
 from .schema import ensure_schema
-from .models import User
-from .routers import features, players, processing, teams, users, batches
+from .routers import features, players, processing, teams, users, batches, history, favorites
 
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
-STATIC_DIR.mkdir(parents=True, exist_ok=True)
+# Python runs this setup when it imports the app.
+static_folder = Path(__file__).resolve().parent / "static"
+static_folder.mkdir(exist_ok=True)
+
+# Create missing SQL tables, then apply the existing schema updates.
 Base.metadata.create_all(bind=engine)
-# create_all never alters an existing table; add teams.short_code and the
-# events clip-time columns if missing.
 ensure_schema(engine)
 
 app = FastAPI(
@@ -25,6 +23,8 @@ app = FastAPI(
     description="Flutter, SQL Server, and football video-processing backend",
     version="2.0.0",
 )
+
+# Let the React frontend send requests to the backend.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -32,45 +32,29 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+app.mount("/static", StaticFiles(directory=static_folder), name="static")
+# For example, processing.router handles GET /api/matches/{match_id}.
 app.include_router(users.router)
 app.include_router(processing.router)
 app.include_router(players.router)
 app.include_router(teams.router)
 app.include_router(features.router)
 app.include_router(batches.router)
+app.include_router(history.router)
+app.include_router(favorites.router)
 
 
-@app.on_event('startup')
-def restore_video_batches():
+@app.on_event("startup")
+def on_server_start():
+    """Recover saved batches and clean up expired uploads when the server starts."""
     batches.restore_batches()
-
-
-@app.on_event("startup")
-def delete_stale_uploads() -> None:
-    # A restart empties the in-memory job table, so an upload left by a job
-    # that was running is only reclaimed here, once it is old enough.
-    # Highlights (clips, reels, player images) are never deleted.
     processing.sweep_media()
-
-
-@app.on_event("startup")
-def seed_demo_user() -> None:
-    with SessionLocal() as db:
-        if db.scalar(select(User).where(User.email == "demo@footyai.com")) is None:
-            db.add(
-                User(
-                    username="demo_user",
-                    email="demo@footyai.com",
-                    password_hash=bcrypt.hashpw(b"password123", bcrypt.gensalt()).decode(),
-                )
-            )
-            db.commit()
 
 
 @app.get("/")
 def root():
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(static_folder / "index.html")
 
 
 @app.get("/health")

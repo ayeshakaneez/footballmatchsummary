@@ -1,9 +1,10 @@
-from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field, HttpUrl
+"""FastAPI uses these classes to check incoming JSON and shape outgoing JSON."""
+
+from pydantic import AliasChoices, BaseModel, EmailStr, Field, HttpUrl
 
 
 class RegisterRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+    # React sends fullName. All three accepted spellings become payload.username.
     username: str = Field(
         min_length=2,
         max_length=100,
@@ -18,8 +19,7 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
+    # The sign-in form sends Email and Password. The router reads payload.email and payload.password.
     email: EmailStr = Field(validation_alias=AliasChoices("email", "Email"))
     password: str = Field(validation_alias=AliasChoices("password", "Password"))
 
@@ -34,6 +34,7 @@ class AuthResponse(BaseModel):
     success: bool
     message: str
     user: UserResponse | None = None
+    favoriteToken: str | None = None
 
 
 class VideoUrlRequest(BaseModel):
@@ -42,8 +43,7 @@ class VideoUrlRequest(BaseModel):
 
 
 class TeamConfirmationRequest(BaseModel):
-    # The web dropdown sends the database team ids; older app builds send
-    # typed names only. An id wins over a name (processing._confirmed_team_names).
+    # React can send team names. If an ID is also sent, the router uses it first.
     team_1_name: str | None = Field(None, max_length=100)
     team_2_name: str | None = Field(None, max_length=100)
     team_1_id: int | None = None

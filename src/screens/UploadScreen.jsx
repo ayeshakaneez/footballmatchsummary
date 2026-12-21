@@ -1,88 +1,150 @@
-import { useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
-import { uploadVideo } from '../services/api';
+import { cancelTransfer, getUploadState, uploadVideo, watchUpload } from '../services/api';
 
-const AIVideoUpload = () => {
+// Edit here for the upload form. The server also checks its own limits.
+const MAX_VIDEOS = 20;
+const MAX_GB_PER_VIDEO = 2;
+const BYTES_PER_MB = 1024 * 1024;
+
+function validUpload(files) {
+  if (files.length > MAX_VIDEOS) return false;
+
+  const maxBytesPerVideo = MAX_GB_PER_VIDEO * 1024 * BYTES_PER_MB;
+  for (const file of files) {
+    if (!/\.(mp4|mov|avi|mkv)$/i.test(file.name)) return false;
+    if (file.size > maxBytesPerVideo) return false;
+  }
+  return true;
+}
+
+export default function UploadScreen() {
   const navigate = useNavigate();
-  const uploadController = useRef(null);
-  useEffect(() => () => uploadController.current?.abort(), []);
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const location = useLocation();
   const [selectedFiles, setSelectedFiles] = useState([]);
+  const [validationError, setValidationError] = useState('');
+  const [upload, setUpload] = useState(getUploadState);
+  const [submittedHere, setSubmittedHere] = useState(null);
+
+  // The transfer continues even if we leave this page. Stop listening on exit.
+  useEffect(() => {
+    const stopWatching = watchUpload(setUpload);
+    return stopWatching;
+  }, []);
+
   const selectedFile = selectedFiles[0];
-  const [fileSize, setFileSize] = useState(0);
-  const [uploadComplete, setUploadComplete] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  const fileCount = selectedFiles.length;
+  let selectionLabel = selectedFile?.name;
+  let successMessage = `${selectedFile?.name} is ready for AI analysis.`;
+  if (fileCount > 1) {
+    selectionLabel = `${fileCount} match chunks`;
+    successMessage = `${fileCount} chunks are ready for AI analysis.`;
+  }
 
-  const [uploadedResult, setUploadedResult] = useState(null);
-  const handleFileSelect = (e) => {
-    const files = Array.from(e.target.files || []);
-    const file = files[0];
-    if (file) {
-      setSelectedFiles(files);
-      setFileSize(files.reduce((total, item) => total + item.size, 0));
-      setUploadComplete(false);
-      setErrorMsg('');
-      setUploadedResult(null);
-    }
-  };
+  let totalBytes = 0;
+  for (const file of selectedFiles) {
+    totalBytes += file.size;
+  }
+  const totalMegabytes = (totalBytes / BYTES_PER_MB).toFixed(1);
 
-  const startUpload = async () => {
+  const isUploading = upload?.type === 'uploading';
+  const uploadProgress = isUploading ? upload.progress : 0;
+  const progressPercent = Math.round(uploadProgress * 100);
+  const uploadError = upload?.type === 'error' ? upload.message : '';
+  const errorMsg = validationError || uploadError;
+
+  // 1. Select Video(s) only updates the list. Nothing is sent yet.
+  function handleFileSelect(event) {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
+
+    setSelectedFiles(files);
+    setValidationError('');
+    if (upload?.type === 'error') cancelTransfer();
+  }
+
+  // The first file supplies the team photos for the match.
+  function moveFile(fromIndex, toIndex) {
+    const reordered = [...selectedFiles];
+    reordered[fromIndex] = selectedFiles[toIndex];
+    reordered[toIndex] = selectedFiles[fromIndex];
+    setSelectedFiles(reordered);
+  }
+
+  function renderFile(file, index) {
+    return (
+      <li key={`${file.name}-${index}`} style={{ margin: '8px 0' }}>
+        {file.name}{' '}
+        <button
+          type="button"
+          disabled={index === 0}
+          aria-label={`Move ${file.name} earlier`}
+          onClick={() => moveFile(index, index - 1)}
+        >↑</button>{' '}
+        <button
+          type="button"
+          disabled={index === selectedFiles.length - 1}
+          aria-label={`Move ${file.name} later`}
+          onClick={() => moveFile(index, index + 1)}
+        >↓</button>
+      </li>
+    );
+  }
+
+  // 2. Start Upload sends one form, even when the match has several videos.
+  function startUpload() {
     if (!selectedFile) return;
-    if (selectedFiles.length > 20 || selectedFiles.some(file => !/\.(mp4|mov|avi|mkv)$/i.test(file.name) || file.size > 2 * 1024 ** 3)) {
-      setErrorMsg('Choose up to 20 MP4, MOV, AVI or MKV videos, each no larger than 2 GB.');
+    if (!validUpload(selectedFiles)) {
+      setValidationError(`Choose up to ${MAX_VIDEOS} MP4, MOV, AVI or MKV videos, each no larger than ${MAX_GB_PER_VIDEO} GB.`);
       return;
     }
-    
-    setIsUploading(true);
-    setUploadProgress(0);
-    setErrorMsg('');
+    setValidationError('');
 
-    try {
-      // Upload video to backend
-      uploadController.current = new AbortController();
-      const data = await uploadVideo(selectedFiles, setUploadProgress, uploadController.current.signal);
-      setUploadedResult(data);
-
-      setUploadProgress(1);
-      setIsUploading(false);
-      setUploadComplete(true);
-
-    } catch (error) {
-      if (error.name === 'AbortError') return;
-      console.error('Upload error:', error);
-      setIsUploading(false);
-      setUploadProgress(0);
-      setErrorMsg(error.message || 'Upload failed. Is the Python server running?');
+    const form = new FormData();
+    if (fileCount === 1) {
+      form.append('video', selectedFile);
+    } else {
+      for (const file of selectedFiles) {
+        form.append('videos', file);
+      }
     }
-  };
 
-  const handleGenerateSummary = () => {
-    if (uploadedResult?.batch_id) {
-      navigate(`/batches/${uploadedResult.batch_id}`);
-      return;
-    }
-    // Pass the file name, job_id, and uploaded video info to the processing screen
-    const targetVideoPath = uploadedResult?.job_id || uploadedResult?.filename || uploadedResult?.path || selectedFile?.name || 'video.mp4';
-    navigate('/processing', { 
-      state: { 
-        fileName: selectedFile?.name || 'video.mp4',
-        videoPath: targetVideoPath,
-        jobId: uploadedResult?.job_id,
-        uploadResult: uploadedResult,
-      } 
-    });
-  };
+    // Add extra fields here. Use the same field name in the Python router.
+    const user = JSON.parse(localStorage.getItem('user') || 'null');
+    if (user?.userId) form.append('user_id', user.userId);
 
-  const cancelUpload = () => {
-    uploadController.current?.abort();
-    setIsUploading(false);
-    setUploadProgress(0);
+    uploadVideo(form, setSubmittedHere);
+  }
+
+  function cancelUpload() {
+    cancelTransfer();
     setSelectedFiles([]);
-    setUploadComplete(false);
-    setErrorMsg('');
-  };
+    setValidationError('');
+  }
+
+  // 3. The server returns a job ID for one video or a batch ID for several.
+  let processingPath;
+  let processingState;
+  if (upload?.type === 'batch') {
+    processingPath = '/batches/' + encodeURIComponent(upload.id);
+  } else if (upload?.type === 'job') {
+    processingPath = '/processing';
+    processingState = { jobId: upload.id, fileName: upload.fileName };
+  }
+
+  // A fresh upload shows Generate Summary. Returning from Home resumes it directly.
+  if (processingPath) {
+    const startedHere = submittedHere?.type === upload.type && submittedHere.id === upload.id;
+    if (!startedHere) return <Navigate replace to={processingPath} state={processingState} />;
+  }
+  const uploadComplete = Boolean(processingPath);
+  const showPicker = !isUploading && !uploadComplete;
+  const showHome = location.pathname !== '/home' && !showPicker;
+
+  function openProcessing() {
+    navigate(processingPath, { state: processingState });
+  }
 
   return (
     <div style={styles.container}>
@@ -93,7 +155,9 @@ const AIVideoUpload = () => {
           </svg>
         </button>
         <p style={styles.headerTitle}>New Analysis</p>
-        <div style={{ width: '40px' }} />
+        {showHome
+          ? <Link to="/home">Home</Link>
+          : <div style={{ width: '40px' }} />}
       </div>
 
       <div style={styles.content}>
@@ -102,8 +166,7 @@ const AIVideoUpload = () => {
           <p style={styles.subtitle}>Upload one video or multiple chunks from the same match.</p>
         </div>
 
-
-        {!isUploading && !uploadComplete && (
+        {showPicker && (
           <div style={styles.uploadZone}>
             <div style={styles.uploadIcon}>
               <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2">
@@ -114,7 +177,7 @@ const AIVideoUpload = () => {
             </div>
             <p style={styles.uploadTitle}>Upload match video</p>
             <p style={styles.uploadDesc}>
-              Select up to 20 videos from one match. Each chunk keeps its own events.
+              Select up to {MAX_VIDEOS} videos from one match. Each chunk keeps its own events.
             </p>
             <input
               type="file"
@@ -130,17 +193,13 @@ const AIVideoUpload = () => {
             {selectedFile && (
               <div style={{ marginTop: '12px' }}>
                 <p style={{ ...styles.fileInfo, color: AppColors.primary, fontWeight: '600' }}>
-                  ✓ {selectedFiles.length === 1 ? selectedFile.name : `${selectedFiles.length} match chunks`} ({(fileSize / (1024 * 1024)).toFixed(1)} MB)
+                  ✓ {selectionLabel} ({totalMegabytes} MB)
                 </p>
-                {selectedFiles.length > 1 && <div style={{ textAlign: 'left', marginTop: 12 }}>
-                  <p>Readable match times determine highlight order. Untimed chunks follow in the order below.</p>
-                  <ol>{selectedFiles.map((file, index) => <li key={`${file.name}-${index}`} style={{ margin: '8px 0' }}>
-                    {file.name}{' '}
-                    <button type="button" disabled={index === 0} aria-label={`Move ${file.name} earlier`} onClick={() => setSelectedFiles(files => { const next = [...files]; [next[index - 1], next[index]] = [next[index], next[index - 1]]; return next; })}>↑</button>{' '}
-                    <button type="button" disabled={index === selectedFiles.length - 1} aria-label={`Move ${file.name} later`} onClick={() => setSelectedFiles(files => { const next = [...files]; [next[index], next[index + 1]] = [next[index + 1], next[index]]; return next; })}>↓</button>
-                  </li>)}</ol>
+                {fileCount > 1 && <div style={{ textAlign: 'left', marginTop: 12 }}>
+                  <p>Choose the first clip for team kit confirmation. Highlights follow the match clock when available, then upload order.</p>
+                  <ol>{selectedFiles.map(renderFile)}</ol>
                 </div>}
-                <button 
+                <button
                   style={styles.uploadButton}
                   onClick={startUpload}
                 >
@@ -148,7 +207,7 @@ const AIVideoUpload = () => {
                 </button>
               </div>
             )}
-            <p style={styles.fileTypes}>MP4, MOV, AVI, MKV · up to 2 GB per video</p>
+            <p style={styles.fileTypes}>MP4, MOV, AVI, MKV · up to {MAX_GB_PER_VIDEO} GB per video</p>
           </div>
         )}
 
@@ -165,12 +224,12 @@ const AIVideoUpload = () => {
                 </svg>
               </div>
               <div style={styles.fileInfo}>
-                <p style={styles.fileName}>{selectedFiles.length > 1 ? `${selectedFiles.length} match chunks` : selectedFile?.name || 'video.mp4'}</p>
+                <p style={styles.fileName}>{upload.label}</p>
                 <p style={styles.fileSizeText}>
-                  {selectedFile ? `${(fileSize / (1024 * 1024)).toFixed(2)} MB` : '0 MB'}
+                  {(upload.bytes / BYTES_PER_MB).toFixed(2)} MB
                 </p>
               </div>
-              <button style={styles.cancelButton} onClick={cancelUpload}>
+              <button style={styles.cancelButton} aria-label="Cancel upload" onClick={cancelUpload}>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#9e9e9e" strokeWidth="2">
                   <line x1="18" y1="6" x2="6" y2="18"></line>
                   <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -179,7 +238,7 @@ const AIVideoUpload = () => {
             </div>
             <div style={styles.progressStatus}>
               <span>Uploading to AI Engine...</span>
-              <span>{Math.round(uploadProgress * 100)}%</span>
+              <span>{progressPercent}%</span>
             </div>
             <div style={styles.progressBar}>
               <div style={{...styles.progressFill, width: `${uploadProgress * 100}%`}} />
@@ -196,13 +255,13 @@ const AIVideoUpload = () => {
               </svg>
             </div>
             <p style={styles.successTitle}>Upload Complete!</p>
-            <p style={styles.successDesc}>{selectedFiles.length > 1 ? `${selectedFiles.length} chunks are` : `${selectedFile?.name} is`} ready for AI analysis.</p>
+            <p style={styles.successDesc}>{successMessage}</p>
           </div>
         )}
 
         {errorMsg && (
           <div style={styles.errorCard}>
-            <p style={styles.errorText}>⚠️ {errorMsg}</p>
+            <p style={styles.errorText} role="alert">{errorMsg}</p>
           </div>
         )}
 
@@ -215,16 +274,16 @@ const AIVideoUpload = () => {
             <line x1="12" y1="8" x2="12.01" y2="8"></line>
           </svg>
           <p style={styles.infoText}>
-            Processing time depends on video length and your hardware. Keep the analysis page open to confirm teams and view results.
+            You can return Home during analysis. Open Upload Match or the AI Analyst tab to check progress and confirm teams.
           </p>
         </div>
       </div>
 
         {uploadComplete && (
           <div style={styles.bottomCTA}>
-            <button 
+            <button
               style={styles.generateButton}
-              onClick={handleGenerateSummary}
+              onClick={openProcessing}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={AppColors.textPrimary} strokeWidth="2">
                 <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
@@ -237,13 +296,14 @@ const AIVideoUpload = () => {
 
         {isUploading && (
           <div style={styles.bottomCTA}>
-            <p style={styles.terms}>Uploading... {Math.round(uploadProgress * 100)}%</p>
+            <p style={styles.terms}>Uploading... {progressPercent}%</p>
           </div>
         )}
     </div>
   );
-};
+}
 
+// #region Appearance (collapse this in VS Code when studying the logic)
 const styles = {
   container: {
     backgroundColor: AppColors.backgroundLight,
@@ -518,81 +578,5 @@ const styles = {
     textAlign: 'center',
     marginTop: '12px',
   },
-  teamsCard: {
-    backgroundColor: AppColors.cardBackground || '#ffffff',
-    borderRadius: '16px',
-    padding: '18px',
-    marginTop: '20px',
-    boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
-    border: '1px solid #edf2f7',
-  },
-  teamsHeader: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: '6px',
-  },
-  teamsTitle: {
-    fontFamily: FontFamily,
-    fontSize: '13px',
-    fontWeight: '700',
-    color: AppColors.textPrimary,
-    letterSpacing: '0.5px',
-  },
-  teamsBadge: {
-    fontSize: '11px',
-    fontWeight: '600',
-    color: AppColors.primary,
-    backgroundColor: `${AppColors.primary}18`,
-    padding: '3px 8px',
-    borderRadius: '12px',
-  },
-  teamsSubtitle: {
-    fontFamily: FontFamily,
-    fontSize: '12px',
-    color: '#757575',
-    margin: '0 0 14px 0',
-  },
-  teamsInputRow: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '12px',
-  },
-  teamInputGroup: {
-    flex: 1,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
-  },
-  teamLabel: {
-    fontFamily: FontFamily,
-    fontSize: '11px',
-    fontWeight: '600',
-    color: '#616161',
-    textTransform: 'uppercase',
-  },
-  teamInput: {
-    fontFamily: FontFamily,
-    fontSize: '14px',
-    fontWeight: '500',
-    padding: '10px 12px',
-    borderRadius: '10px',
-    border: '1px solid #e0e0e0',
-    outline: 'none',
-    backgroundColor: '#fafafa',
-    color: AppColors.textPrimary,
-    boxSizing: 'border-box',
-    width: '100%',
-  },
-  teamsVsBadge: {
-    fontSize: '12px',
-    fontWeight: '700',
-    color: '#9e9e9e',
-    marginTop: '18px',
-    padding: '4px 6px',
-    borderRadius: '6px',
-    backgroundColor: '#f5f5f5',
-  },
 };
-
-export default AIVideoUpload;
+// #endregion

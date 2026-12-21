@@ -97,6 +97,47 @@ class ReferenceImageApiTests(unittest.TestCase):
         files = [("images", (f"p{i}.png", png(w, h), "image/png")) for i, (w, h) in enumerate(sizes)]
         return self.client.post(f"/api/players/{player_id}/reference-images", files=files)
 
+    def test_photo_picker_uses_current_player_ids_and_shirt_numbers(self):
+        player = {"id": self.player_id, "team": "Porto", "number": 7, "name": "Seven"}
+        self.assertEqual(self.client.get("/api/players/roster").json(), [player])
+
+        # A second player with the same name must open a different gallery.
+        with _stand_in.SessionLocal() as db:
+            team = models.Team(team_name="France")
+            db.add(team)
+            db.flush()
+            second = models.Player(team_id=team.team_id, jersey_no=11, name="Seven")
+            db.add(second)
+            db.commit()
+            second_id = second.player_id
+
+        roster = self.client.get("/api/players/roster").json()
+        self.assertEqual(roster, [
+            {"id": second_id, "team": "France", "number": 11, "name": "Seven"},
+            player,
+        ])
+        for row in roster:
+            gallery = self.client.get(f"/api/players/{row['id']}/reference-images").json()
+            self.assertEqual(gallery["team"], row["team"])
+            self.assertEqual(gallery["jersey_no"], row["number"])
+
+    def test_roster_teams_include_club_and_country_without_matches(self):
+        with _stand_in.SessionLocal() as db:
+            team = models.Team(team_name="France")
+            db.add(team)
+            db.flush()
+            team_id = team.team_id
+            db.add(models.Player(team_id=team_id, name="Seven", jersey_no=11))
+            db.add(models.Player(team_id=team_id, name="Seven", jersey_no=12))
+            db.add(models.Player(team_id=team_id, name=None, jersey_no=13))
+            db.commit()
+        response = self.client.get("/api/players/roster-teams")
+        self.assertEqual(response.status_code, 200)
+        rows = response.json()
+        self.assertEqual([row["team"] for row in rows if row["name"] == "Seven"], ["France", "Porto"])
+        self.assertIn({"teamId": team_id, "team": "France", "name": "Seven"}, rows)
+        self.assertTrue(all(row["name"] for row in rows))
+
     def test_one_image_is_stored_and_listed(self):
         response = self.upload(self.player_id, (60, 160))
         self.assertEqual(response.status_code, 201, response.text)

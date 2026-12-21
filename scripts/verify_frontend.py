@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def verify():
     manifest = json.loads((ROOT / "frontend.sha256.json").read_text(encoding="utf-8"))
     actual_files = {str(path.relative_to(ROOT)).replace("\\", "/")
-                    for folder in ("src", "public") for path in (ROOT / folder).rglob("*") if path.is_file() and path.name != "roster.json"}
+                    for folder in ("src", "public") for path in (ROOT / folder).rglob("*") if path.is_file()}
     expected_files = {name for name in manifest if name.startswith(("src/", "public/"))}
     errors = ["Added or removed frontend source/assets"] if actual_files != expected_files else []
     for name, expected in manifest.items():
