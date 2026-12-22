@@ -6,7 +6,8 @@ import { unassignedGoalNotice } from '../services/eventVisibility';
 import { ClipScore, MatchActions, MatchHistoryLinks } from '../components/MatchCard';
 import useFavorites from '../services/favorites';
 
-export default function MatchHistoryScreen({ favoritesOnly = false }) {
+function MatchHistoryScreen({ favoritesOnly = false }) {
+  // 1. Logic
   const navigate = useNavigate();
   const flags = useOutletContext();
   const favorites = useFavorites(flags);
@@ -19,7 +20,7 @@ export default function MatchHistoryScreen({ favoritesOnly = false }) {
     if (favoritesOnly) window.scrollTo(0, 0);
   }, [favoritesOnly]);
 
-  // 1. Ask api.js for the saved matches on the first visit and on Try Again.
+  // Ask api.js for the saved matches on the first visit and on Try Again.
   useEffect(() => {
     if (status !== 'loading') return;
     // Ignore a late reply after leaving this screen.
@@ -51,7 +52,7 @@ export default function MatchHistoryScreen({ favoritesOnly = false }) {
     favorites.forgetDeleted(deletedMatch);
   }
 
-  // 2. Click a card. Match 25 travels in state. A batch ID goes in the URL.
+  // Click a card. Match 25 travels in state. A batch ID goes in the URL.
   function openMatch(match) {
     if (match.batchId) {
       const url = '/summary/batch/' + encodeURIComponent(match.batchId);
@@ -64,28 +65,14 @@ export default function MatchHistoryScreen({ favoritesOnly = false }) {
     });
   }
 
-  // 3. Decide which cards this page can show.
+  // Decide which cards this page can show.
   if (favoritesOnly) {
     if (favorites.enabled === false || flags.loadFailed) {
       return <EmptyFavorites disabled />;
     }
 
-    if (favorites.status === 'signin') {
-      return (
-        <div className="empty-favorites" style={styles.centerState}>
-          <h1>Sign in to see your favorites</h1>
-          <Link style={styles.uploadButton} to="/signin">Sign In</Link>
-        </div>
-      );
-    }
-
-    if (favorites.status === 'error') {
-      return (
-        <div className="empty-favorites" style={styles.centerState}>
-          <h1>Could not load favorites</h1>
-          <button style={styles.uploadButton} onClick={() => window.location.reload()}>Try Again</button>
-        </div>
-      );
+    if (favorites.status === 'signin' || favorites.status === 'error') {
+      return <EmptyFavorites status={favorites.status} />;
     }
 
     if (!favorites.enabled || favorites.status === 'loading') return <LoadingState />;
@@ -116,7 +103,8 @@ export default function MatchHistoryScreen({ favoritesOnly = false }) {
     totalEvents += match.eventCount || 0;
   }
 
-  // 4. React runs this once for each card in matches.map(renderMatch).
+  // 2. Screen (JSX)
+  // React runs this once for each card in matches.map(renderMatch).
   function renderMatch(match) {
     const cardId = match.batchId || match.matchId;
     const teamA = match.teams?.[0]?.teamName || 'Team A';
@@ -203,6 +191,7 @@ export default function MatchHistoryScreen({ favoritesOnly = false }) {
 
   return (
     <div style={styles.container}>
+      <style>{historyCss}</style>
       {/* Header */}
       <div style={styles.header}>
         <button style={styles.backButton} aria-label="Back" onClick={() => navigate(backPage)}>
@@ -213,7 +202,7 @@ export default function MatchHistoryScreen({ favoritesOnly = false }) {
         <h1 style={styles.headerTitle}>{title}</h1>
         {showPerformance ? (
           <Link className="history-performance" to="/performance">Performance</Link>
-        ) : <div style={{ width: '40px' }} />}
+        ) : <div style={styles.headerSpacer} />}
       </div>
 
       {/* Stats Bar */}
@@ -245,7 +234,7 @@ export default function MatchHistoryScreen({ favoritesOnly = false }) {
 }
 
 function Team({ name, away }) {
-  const logo = away ? { ...styles.teamLogo, opacity: 0.6 } : styles.teamLogo;
+  const logo = away ? awayLogo : styles.teamLogo;
   const color = away ? '#9e9e9e' : AppColors.primary;
   return (
     <div style={styles.teamInfo}>
@@ -273,7 +262,7 @@ function LoadingState() {
         <line x1="16.24" y1="7.76" x2="19.07" y2="4.93"></line>
         <animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="1s" repeatCount="indefinite" />
       </svg>
-      <p style={{ fontFamily: FontFamily, fontSize: '16px', color: '#9e9e9e', marginTop: '16px' }}>
+      <p style={styles.loadingText}>
         Loading match data...
       </p>
     </div>
@@ -288,10 +277,10 @@ function ErrorState({ onRetry }) {
         <line x1="15" y1="9" x2="9" y2="15"></line>
         <line x1="9" y1="9" x2="15" y2="15"></line>
       </svg>
-      <p style={{ fontFamily: FontFamily, fontSize: '16px', color: AppColors.textPrimary, marginTop: '16px' }}>
+      <p style={styles.errorTitle}>
         Failed to load matches
       </p>
-      <p style={{ fontFamily: FontFamily, fontSize: '13px', color: '#9e9e9e', marginTop: '4px' }}>
+      <p style={styles.errorText}>
         Make sure the C# API is running
       </p>
       <button style={styles.retryButton} onClick={onRetry}>Try Again</button>
@@ -299,9 +288,30 @@ function ErrorState({ onRetry }) {
   );
 }
 
-function EmptyFavorites({ disabled = false }) {
+function EmptyFavorites({ disabled = false, status }) {
+  if (status === 'signin') {
+    return (
+      <div className="empty-favorites" style={styles.centerState}>
+        <style>{historyCss}</style>
+        <h1>Sign in to see your favorites</h1>
+        <Link style={styles.uploadButton} to="/signin">Sign In</Link>
+      </div>
+    );
+  }
+
+  if (status === 'error') {
+    return (
+      <div className="empty-favorites" style={styles.centerState}>
+        <style>{historyCss}</style>
+        <h1>Could not load favorites</h1>
+        <button style={styles.uploadButton} onClick={() => window.location.reload()}>Try Again</button>
+      </div>
+    );
+  }
+
   return (
     <div className="empty-favorites" style={styles.centerState}>
+      <style>{historyCss}</style>
       <h1>{disabled ? 'Favorites unavailable' : 'No favorites yet'}</h1>
       {!disabled && <p>Tap the star on a match in Home or Match History to save it here.</p>}
       <Link style={styles.uploadButton} to="/predictions">View Match History</Link>
@@ -313,10 +323,10 @@ function EmptyState() {
   const navigate = useNavigate();
   return (
     <div style={styles.centerState}>
-      <p style={{ fontFamily: FontFamily, fontSize: '18px', fontWeight: 'bold', color: AppColors.textPrimary, marginTop: '16px' }}>
+      <p style={styles.emptyTitle}>
         No matches analyzed yet
       </p>
-      <p style={{ fontFamily: FontFamily, fontSize: '13px', color: '#9e9e9e', marginTop: '8px', textAlign: 'center', maxWidth: '260px' }}>
+      <p style={styles.emptyText}>
         Upload a match video and let AI analyze the key moments, events, and tactical patterns.
       </p>
       <button style={styles.uploadButton} onClick={() => navigate('/upload')}>
@@ -331,8 +341,15 @@ function EmptyState() {
   );
 }
 
-// #region Appearance (collapse this in VS Code when studying the logic)
+// 3. Styles
+// #region Styles
 const styles = {
+  headerSpacer: { width: '40px' },
+  loadingText: { fontFamily: FontFamily, fontSize: '16px', color: '#9e9e9e', marginTop: '16px' },
+  errorTitle: { fontFamily: FontFamily, fontSize: '16px', color: AppColors.textPrimary, marginTop: '16px' },
+  errorText: { fontFamily: FontFamily, fontSize: '13px', color: '#9e9e9e', marginTop: '4px' },
+  emptyTitle: { fontFamily: FontFamily, fontSize: '18px', fontWeight: 'bold', color: AppColors.textPrimary, marginTop: '16px' },
+  emptyText: { fontFamily: FontFamily, fontSize: '13px', color: '#9e9e9e', marginTop: '8px', textAlign: 'center', maxWidth: '260px' },
   container: {
     backgroundColor: AppColors.backgroundLight,
     minHeight: '100vh',
@@ -551,4 +568,27 @@ const styles = {
     boxShadow: `0 4px 12px ${AppColors.primary}33`,
   },
 };
+
+const awayLogo = { ...styles.teamLogo, opacity: 0.6 };
+
+const historyCss = `
+.empty-favorites { text-align: center; }
+.empty-favorites h1 { font-size: 22px; }
+.empty-favorites p { max-width: 330px; margin-top: 10px; line-height: 1.6; color: #536256; }
+
+.history-performance {
+  font-size: 14px;
+  font-weight: 600;
+  color: #17612c;
+  padding: 9px 15px;
+  border: 1px solid #b4dec1;
+  border-radius: 24px;
+  background: #f0faf2;
+}
+@media (max-width: 400px) {
+  .history-performance { padding-inline: 9px; font-size: 12px; }
+}
+`;
 // #endregion
+
+export default MatchHistoryScreen;

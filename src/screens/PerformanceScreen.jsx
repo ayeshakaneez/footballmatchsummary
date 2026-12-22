@@ -3,8 +3,9 @@ import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { fetchAllMatches, fetchPlayerTeams } from '../services/api';
 import { getHistoryRecords, sameNameRecord, searchName, teamsForPlayer } from '../services/performance';
 
-export default function PerformanceScreen() {
-  // 1. Read the switches before asking for any saved matches.
+function PerformanceScreen() {
+  // 1. Logic
+  // Read the switches before asking for any saved matches.
   const flags = useOutletContext();
   const enabled = flags.player_performance || flags.team_performance;
   const includeAssisters = flags.player_performance && flags.performance_include_assisters;
@@ -16,7 +17,7 @@ export default function PerformanceScreen() {
   const [status, setStatus] = useState('loading');
   const [params, setParams] = useSearchParams();
 
-  // 2. Load History once. Searching and changing tabs reuse these totals.
+  // Load History once. Searching and changing tabs reuse these totals.
   useEffect(() => {
     if (!enabled) return;
 
@@ -50,7 +51,7 @@ export default function PerformanceScreen() {
   else if (status === 'loading') message = 'Loading performance…';
   else if (status === 'error') message = 'Could not load saved matches. Refresh the page to try again.';
 
-  // 3. Start on Teams unless only Players is enabled or the user clicked Players.
+  // Start on Teams unless only Players is enabled or the user clicked Players.
   let type = 'team';
   let list = records.teams;
   let showChart = flags.team_performance_chart;
@@ -72,8 +73,7 @@ export default function PerformanceScreen() {
   const showAssists = showPlayers && includeAssisters;
   const showList = showListInitially || params.has('all');
 
-  // 4. The URL stores the search and ID so Back can reopen the same record.
-  // Example: /performance?player=Alex&id=9
+  // The URL stores the search and ID so Back can reopen /performance?player=Alex&id=9.
   const searchLabel = 'Search by ' + type + ' name';
   let search = '';
   if (showSearch) search = params.get(type) || '';
@@ -112,7 +112,7 @@ export default function PerformanceScreen() {
     setParams({ [type]: name, id });
   }
 
-  // 5. Show all of the selected player's matches unless a specific team is chosen.
+  // Show all of the selected player's matches unless a specific team is chosen.
   const showTeamFilter = showPlayers && splitByTeam && Boolean(selected);
   let allTeams = selected;
   let playerTeams = [];
@@ -146,8 +146,10 @@ export default function PerformanceScreen() {
     setParams(next, { replace: true });
   }
 
+  // 2. Screen (JSX)
   return (
     <main className="performance">
+      <style>{performanceCss}</style>
       <Link className="performance-back" to="/predictions">‹ Match History</Link>
       <h1>Performance</h1>
       {message ? <p className="performance-message" role="status">{message}</p> : (
@@ -239,6 +241,7 @@ export default function PerformanceScreen() {
 // Edit here for the comparison table. Each row opens one player or team.
 function RecordList({ results, type, chooseRecord, showChart, showAssists }) {
   const heading = type === 'player' ? 'Player' : 'Team';
+
   return (
     <div className="performance-table">
       {showChart && <PerformanceChart key={type} rows={results} type={type} />}
@@ -329,7 +332,7 @@ function RecordDetails({ record, showPlayers, showAssists, showChart }) {
 }
 
 // A comparison uses players or teams. A single record shows the same bars by match.
-export function PerformanceChart({ rows, type }) {
+function PerformanceChart({ rows, type }) {
   // Edit here to change how many rows appear before clicking Show all.
   const rowLimit = 5;
   const [showAll, setShowAll] = useState(false);
@@ -353,6 +356,8 @@ export function PerformanceChart({ rows, type }) {
   }
 
   const titles = { team: 'Team comparison', player: 'Player comparison', match: 'Match breakdown' };
+  const buttonLabel = showAll ? 'Show fewer' : 'Show all (' + items.length + ')';
+
   return (
     <section className="performance-chart" aria-label="Goals and fouls chart">
       <header>
@@ -377,7 +382,7 @@ export function PerformanceChart({ rows, type }) {
       ))}
       {items.length > rowLimit && (
         <button aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
-          {showAll ? 'Show fewer' : 'Show all (' + items.length + ')'}
+          {buttonLabel}
         </button>
       )}
     </section>
@@ -386,12 +391,263 @@ export function PerformanceChart({ rows, type }) {
 
 function Bar({ label, value, maximum }) {
   const width = (value / maximum) * 100;
+  const barClass = label === 'Goals' ? 'goal-bar' : 'foul-bar';
+
   return (
     <div className="chart-bar" role="img" aria-label={label + ' ' + value}>
       <div className="bar-track">
-        <div className={label === 'Goals' ? 'goal-bar' : 'foul-bar'} style={{ width: width + '%' }} />
+        <div className={barClass} style={{ width: width + '%' }} />
       </div>
       <strong>{value}</strong>
     </div>
   );
 }
+
+// 3. Styles
+// #region Styles
+const performanceCss = `
+/* Player and team performance */
+.performance {
+  max-width: 1000px;
+  margin: auto;
+  padding: clamp(18px, 4vw, 48px) 16px 48px;
+}
+
+.performance-back {
+  font-size: 14px;
+  font-weight: 600;
+  color: #17612c;
+}
+
+.performance h1 {
+  font-size: clamp(24px, 4vw, 32px);
+  margin: 18px 0 22px;
+}
+
+.record-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 12px;
+  margin: 0 20px 16px;
+}
+.player-team-filter {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 0 20px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #415146;
+}
+.player-team-filter select { flex: 1; max-width: 340px; }
+.record-controls select, .player-team-filter select {
+  min-width: 0;
+  padding: 12px;
+  font: inherit;
+  color: var(--text-primary);
+  background: white;
+  border-radius: 12px;
+  border: 1px solid #cedbd1;
+}
+.record-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid #cedbd1;
+  color: #48604f;
+}
+
+.record-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 14px 0;
+  font: inherit;
+  color: var(--text-primary);
+  border: 0;
+  outline: none;
+}
+.record-search input::-webkit-search-cancel-button { display: none; }
+.record-search:focus-within { outline: 2px solid #20773b; }
+.record-search button { color: #17612c; padding: 8px 0; font-weight: 600; }
+
+.performance-sheet, .performance-message {
+  background: white;
+  border: 1px solid #e1eae3;
+  border-radius: 20px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
+}
+
+.performance-message { padding: 32px 16px; text-align: center; }
+.performance-sheet .performance-message { border: none; box-shadow: none; }
+.sheet-switch {
+  display: flex;
+  gap: 6px;
+  margin: 20px;
+  padding: 5px;
+  background: var(--background-light);
+  border-radius: 14px;
+}
+
+.sheet-switch button {
+  flex: 1;
+  padding: 12px 6px;
+  font-size: 15px;
+  font-weight: 600;
+  border-radius: 10px;
+  color: #526056;
+}
+
+.sheet-switch button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--text-primary);
+}
+
+.record-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px;
+  margin: 0 20px 8px;
+  padding: 22px 24px;
+  border-radius: 14px;
+  background: #102b1c;
+  color: white;
+}
+.record-heading h2 { font-size: 23px; overflow-wrap: anywhere; }
+.record-heading p { color: #c8ded0; margin-top: 5px; }
+.record-totals { display: flex; gap: 32px; text-align: center; }
+.record-totals dt { color: #dbe9df; font-size: 13px; }
+.record-totals dd { color: #65f884; font-size: 28px; font-weight: 700; }
+.record-note {
+  padding: 16px 20px 20px;
+  color: #526056;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.performance-table { padding: 0 20px; }
+.performance-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.performance-table th, .performance-table td {
+  padding: 18px 12px;
+  border-bottom: 1px solid #e7eee8;
+}
+
+.performance-table th:first-child { text-align: left; }
+.performance-table thead th { color: #56665a; font-size: 13px; font-weight: 500; }
+.performance-table th, .performance-table td { font-weight: 600; }
+.performance-table .goals { color: #147031; }
+.performance-table small {
+  display: block;
+  font-weight: 400;
+  font-size: 13px;
+  color: #526056;
+  margin-top: 4px;
+}
+.record-name, .performance-table a {
+  font: inherit;
+  text-align: left;
+  color: #17612c;
+  overflow-wrap: anywhere;
+}
+.record-name:hover, .performance-table a:hover { text-decoration: underline; }
+.record-back { margin: 0 20px 16px; font-weight: 600; }
+
+/* Two bars per name. React calculates each bar's width. */
+.performance-chart {
+  margin: 16px 0 8px;
+  padding: 16px 20px 10px;
+  background: #f6f9f6;
+  border: 1px solid #e2ebe3;
+  border-radius: 14px;
+}
+.performance-chart header, .chart-legend, .chart-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.performance-chart header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.performance-chart h2 { font-size: 17px; }
+.chart-legend { font-size: 13px; color: #415146; }
+.chart-legend span::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 3px;
+}
+.chart-row {
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+  border-top: 1px solid #e2ebe3;
+}
+.chart-label { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.chart-label small { margin-top: 2px; }
+.chart-bar { font-size: 13px; font-variant-numeric: tabular-nums; }
+.chart-bar strong { min-width: 2ch; text-align: right; }
+.chart-bar + .chart-bar { margin-top: 3px; }
+.bar-track { flex: 1; background: #e4ece6; border-radius: 5px; }
+.bar-track div { height: 9px; border-radius: 5px; }
+.bar-track .goal-bar, .chart-legend .goal-bar::before { background: #13964c; }
+.bar-track .foul-bar, .chart-legend .foul-bar::before { background: #df821d; }
+.performance-chart button {
+  display: block;
+  margin: 2px auto;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #17612c;
+}
+.performance-chart button:hover { text-decoration: underline; }
+
+@media (max-width: 760px) {
+  .record-controls { grid-template-columns: minmax(0, 1fr); }
+  .record-heading { flex-direction: column; margin-inline: 10px; padding: 18px 12px; gap: 14px; text-align: center; }
+  .record-totals { width: 100%; gap: 6px; justify-content: space-evenly; }
+  .record-totals div { display: flex; flex-direction: column; justify-content: flex-end; flex: 1; }
+  .record-totals dt { font-size: 12px; }
+}
+
+@media (max-width: 600px) {
+  .performance-chart { padding: 14px 12px 6px; }
+  .performance-chart header { gap: 6px; }
+  .performance-chart h2 { font-size: 15px; }
+  .chart-legend, .chart-bar { font-size: 12px; gap: 8px; }
+  .chart-label { font-size: 12px; }
+  .chart-row { grid-template-columns: 38% 1fr; gap: 10px; }
+  .performance { padding-inline: 10px; }
+  .record-controls { margin: 10px; }
+  .player-team-filter { margin: 10px; }
+  .sheet-switch { margin: 10px; }
+  .sheet-switch button { font-size: 13px; }
+  .performance-table { padding: 0 10px; }
+  .performance-table table { table-layout: fixed; font-size: 13px; }
+  .performance-table th, .performance-table td { padding: 13px 3px; overflow-wrap: anywhere; }
+  .performance-table thead th { font-size: 11px; }
+  .performance-table thead th:first-child { width: 38%; }
+  .performance-table thead th:last-child { width: 25%; }
+  .performance-table thead th:first-child:nth-last-child(5) { width: 32%; }
+  .performance-table thead th:nth-child(5) { width: 17%; }
+  .performance-table small { font-size: 11px; }
+}
+`;
+// #endregion
+
+export { PerformanceChart };
+
+export default PerformanceScreen;

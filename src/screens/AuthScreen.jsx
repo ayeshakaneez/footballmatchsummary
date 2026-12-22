@@ -3,16 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
 import { signIn, signUp } from '../services/api';
 
-// Using separate screens resets the form when you switch between them.
-export function SignInScreen() {
-  return <AuthForm isSignUp={false} />;
-}
-
-export function SignUpScreen() {
-  return <AuthForm isSignUp={true} />;
-}
-
 function AuthForm({ isSignUp }) {
+  // 1. Logic shared by Sign In and Sign Up
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -97,21 +89,10 @@ function AuthForm({ isSignUp }) {
     switchPage = '/signin';
   }
 
-  const buttonStyle = {
-    width: '100%',
-    padding: '14px 16px',
-    borderRadius: '10px',
-    border: 'none',
-    backgroundColor: AppColors.primary,
-    color: AppColors.backgroundDark,
-    fontFamily: FontFamily,
-    fontSize: '16px',
-    fontWeight: 'bold',
-    cursor: loading ? 'not-allowed' : 'pointer',
-    marginTop: '8px',
-    opacity: loading ? 0.7 : 1,
-  };
+  const buttonStyle = loading ? loadingButton : styles.submitButton;
+  const passwordStyle = confirmError ? invalidPassword : styles.input;
 
+  // 2. Screen (JSX)
   return (
     <div style={styles.container}>
       <div style={styles.content}>
@@ -164,7 +145,7 @@ function AuthForm({ isSignUp }) {
             <div style={styles.inputContainer}>
               <input type="password" placeholder="Confirm Password" value={confirmPassword}
                 onChange={changeConfirmation}
-                style={confirmError ? { ...styles.input, border: '1.5px solid #c62828' } : styles.input}
+                style={passwordStyle}
                 required />
               {confirmError && <p style={styles.confirmError}>Passwords do not match</p>}
             </div>
@@ -186,8 +167,33 @@ function AuthForm({ isSignUp }) {
   );
 }
 
-// #region Appearance (collapse this in VS Code when studying the logic)
+// Using separate screens resets the form when you switch between them.
+function SignInScreen() {
+  return <AuthForm isSignUp={false} />;
+}
+
+function SignUpScreen() {
+  return <AuthForm isSignUp={true} />;
+}
+
+// 3. Styles
+// #region Styles
 const styles = {
+  submitButton: {
+    width: '100%',
+    padding: '14px 16px',
+    borderRadius: '10px',
+    border: 'none',
+    backgroundColor: AppColors.primary,
+    color: AppColors.backgroundDark,
+    fontFamily: FontFamily,
+    fontSize: '16px',
+    fontWeight: 'bold',
+    cursor: 'pointer',
+    marginTop: '8px',
+    opacity: 1,
+  },
+
   container: {
     backgroundColor: AppColors.backgroundLight,
     minHeight: '100vh',
@@ -314,4 +320,9 @@ const styles = {
     cursor: 'pointer',
   },
 };
+
+const loadingButton = { ...styles.submitButton, cursor: 'not-allowed', opacity: 0.7 };
+const invalidPassword = { ...styles.input, border: '1.5px solid #c62828' };
 // #endregion
+
+export { SignInScreen, SignUpScreen };

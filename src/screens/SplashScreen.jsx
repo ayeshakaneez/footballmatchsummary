@@ -2,10 +2,11 @@ import { useState, useEffect } from 'react';
 import { Navigate, useOutletContext } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
 
+// 1. Logic
 // Edit here to change how long the welcome screen stays open. 1000 ms = 1 second.
 const splashDurationMs = 3000;
 
-export default function SplashScreen() {
+function SplashScreen() {
   const flags = useOutletContext();
   const [finished, setFinished] = useState(false);
   const [percent, setPercent] = useState(0);
@@ -31,6 +32,7 @@ export default function SplashScreen() {
     };
   }, []);
 
+  // 2. Screen (JSX)
   // Wait for both the timer and the settings. Guests go straight to Home.
   if (finished && flags) {
     if (flags.authentication === false) return <Navigate to="/home" />;
@@ -88,7 +90,8 @@ export default function SplashScreen() {
   );
 }
 
-// #region Appearance (collapse this in VS Code when studying the logic)
+// 3. Styles
+// #region Styles
 const styles = {
   container: {
     backgroundColor: AppColors.backgroundLight,
@@ -244,3 +247,5 @@ const styles = {
   },
 };
 // #endregion
+
+export default SplashScreen;

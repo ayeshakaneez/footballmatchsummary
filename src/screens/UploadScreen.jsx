@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
 import { cancelTransfer, getUploadState, uploadVideo, watchUpload } from '../services/api';
 
+// 1. Logic
 // Edit here for the upload form. The server also checks its own limits.
 const MAX_VIDEOS = 20;
 const MAX_GB_PER_VIDEO = 2;
@@ -19,7 +20,7 @@ function validUpload(files) {
   return true;
 }
 
-export default function UploadScreen() {
+function UploadScreen() {
   const navigate = useNavigate();
   const location = useLocation();
   const [selectedFiles, setSelectedFiles] = useState([]);
@@ -54,7 +55,7 @@ export default function UploadScreen() {
   const uploadError = upload?.type === 'error' ? upload.message : '';
   const errorMsg = validationError || uploadError;
 
-  // 1. Select Video(s) only updates the list. Nothing is sent yet.
+  // Select Video(s) only updates the list. Nothing is sent yet.
   function handleFileSelect(event) {
     const files = Array.from(event.target.files || []);
     if (files.length === 0) return;
@@ -72,27 +73,7 @@ export default function UploadScreen() {
     setSelectedFiles(reordered);
   }
 
-  function renderFile(file, index) {
-    return (
-      <li key={`${file.name}-${index}`} style={{ margin: '8px 0' }}>
-        {file.name}{' '}
-        <button
-          type="button"
-          disabled={index === 0}
-          aria-label={`Move ${file.name} earlier`}
-          onClick={() => moveFile(index, index - 1)}
-        >↑</button>{' '}
-        <button
-          type="button"
-          disabled={index === selectedFiles.length - 1}
-          aria-label={`Move ${file.name} later`}
-          onClick={() => moveFile(index, index + 1)}
-        >↓</button>
-      </li>
-    );
-  }
-
-  // 2. Start Upload sends one form, even when the match has several videos.
+  // Start Upload sends one form, even when the match has several videos.
   function startUpload() {
     if (!selectedFile) return;
     if (!validUpload(selectedFiles)) {
@@ -123,7 +104,7 @@ export default function UploadScreen() {
     setValidationError('');
   }
 
-  // 3. The server returns a job ID for one video or a batch ID for several.
+  // The server returns a job ID for one video or a batch ID for several.
   let processingPath;
   let processingState;
   if (upload?.type === 'batch') {
@@ -133,17 +114,39 @@ export default function UploadScreen() {
     processingState = { jobId: upload.id, fileName: upload.fileName };
   }
 
-  // A fresh upload shows Generate Summary. Returning from Home resumes it directly.
-  if (processingPath) {
-    const startedHere = submittedHere?.type === upload.type && submittedHere.id === upload.id;
-    if (!startedHere) return <Navigate replace to={processingPath} state={processingState} />;
-  }
   const uploadComplete = Boolean(processingPath);
   const showPicker = !isUploading && !uploadComplete;
   const showHome = location.pathname !== '/home' && !showPicker;
 
   function openProcessing() {
     navigate(processingPath, { state: processingState });
+  }
+
+  // 2. Screen (JSX)
+  // A fresh upload shows Generate Summary. Returning from Home resumes it directly.
+  if (processingPath) {
+    const startedHere = submittedHere?.type === upload.type && submittedHere.id === upload.id;
+    if (!startedHere) return <Navigate replace to={processingPath} state={processingState} />;
+  }
+
+  function renderFile(file, index) {
+    return (
+      <li key={`${file.name}-${index}`} style={styles.fileRow}>
+        {file.name}{' '}
+        <button
+          type="button"
+          disabled={index === 0}
+          aria-label={`Move ${file.name} earlier`}
+          onClick={() => moveFile(index, index - 1)}
+        >↑</button>{' '}
+        <button
+          type="button"
+          disabled={index === selectedFiles.length - 1}
+          aria-label={`Move ${file.name} later`}
+          onClick={() => moveFile(index, index + 1)}
+        >↓</button>
+      </li>
+    );
   }
 
   return (
@@ -157,7 +160,7 @@ export default function UploadScreen() {
         <p style={styles.headerTitle}>New Analysis</p>
         {showHome
           ? <Link to="/home">Home</Link>
-          : <div style={{ width: '40px' }} />}
+          : <div style={styles.headerSpacer} />}
       </div>
 
       <div style={styles.content}>
@@ -184,18 +187,18 @@ export default function UploadScreen() {
               multiple
               accept=".mp4,.mov,.avi,.mkv"
               onChange={handleFileSelect}
-              style={{ display: 'none' }}
+              style={styles.fileInput}
               id="video-upload"
             />
             <label htmlFor="video-upload" style={styles.selectButton}>
               Select Video(s)
             </label>
             {selectedFile && (
-              <div style={{ marginTop: '12px' }}>
-                <p style={{ ...styles.fileInfo, color: AppColors.primary, fontWeight: '600' }}>
+              <div style={styles.selection}>
+                <p style={selectedFileStyle}>
                   ✓ {selectionLabel} ({totalMegabytes} MB)
                 </p>
-                {fileCount > 1 && <div style={{ textAlign: 'left', marginTop: 12 }}>
+                {fileCount > 1 && <div style={styles.clipOrder}>
                   <p>Choose the first clip for team kit confirmation. Highlights follow the match clock when available, then upload order.</p>
                   <ol>{selectedFiles.map(renderFile)}</ol>
                 </div>}
@@ -303,8 +306,14 @@ export default function UploadScreen() {
   );
 }
 
-// #region Appearance (collapse this in VS Code when studying the logic)
+// 3. Styles
+// #region Styles
 const styles = {
+  fileRow: { margin: '8px 0' },
+  headerSpacer: { width: '40px' },
+  fileInput: { display: 'none' },
+  selection: { marginTop: '12px' },
+  clipOrder: { textAlign: 'left', marginTop: 12 },
   container: {
     backgroundColor: AppColors.backgroundLight,
     minHeight: '100vh',
@@ -579,4 +588,8 @@ const styles = {
     marginTop: '12px',
   },
 };
+
+const selectedFileStyle = { ...styles.fileInfo, fontWeight: '600' };
 // #endregion
+
+export default UploadScreen;

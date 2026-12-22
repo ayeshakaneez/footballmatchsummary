@@ -6,16 +6,19 @@ import { isEventVisible } from '../services/eventVisibility';
 import { ClipScore, FouledPlayer } from '../components/MatchCard';
 
 // Home opens /highlights without an ID. A match still opens its own clips.
-export function MatchHighlightsList() {
+function MatchHighlightsList() {
+  // 1. Logic for the selected match and available filters
   const { state, search } = useLocation();
   const flags = useOutletContext();
   const matchId = state?.matchId;
   const batchId = new URLSearchParams(search).get('batch');
-  if (matchId || batchId) return <MatchClips matchId={matchId} batchId={batchId} />;
 
   const chips = [];
   if (flags.all_match_highlights) chips.push('All', 'Goals', 'Fouls');
   if (flags.master_highlights) chips.push('Master Highlights');
+
+  // 2. Screen (JSX)
+  if (matchId || batchId) return <MatchClips matchId={matchId} batchId={batchId} />;
   if (chips.length === 0) {
     return (
       <div style={listStyles.emptyState}>
@@ -28,6 +31,7 @@ export function MatchHighlightsList() {
 }
 
 function HomeHighlights({ chips }) {
+  // 1. Logic for videos from all saved matches
   const [selected, setSelected] = useState(chips[0]);
   const [groups, setGroups] = useState(null);
   const [error, setError] = useState(false);
@@ -52,6 +56,7 @@ function HomeHighlights({ chips }) {
   if (videos.length === 1) videoCount = '1 video';
   if (videos.length === 0) videoCount = 'No videos available for this filter.';
 
+  // 2. Screen (JSX) for the video list
   function renderVideo(video) {
     // A goal and a foul can share one video file. The event ID distinguishes them.
     const eventId = video.event?.eventId ?? 'reel';
@@ -61,6 +66,7 @@ function HomeHighlights({ chips }) {
 
   return (
     <main className="home-highlights">
+      <style>{highlightsCss}</style>
       <header>
         <Link to="/home" aria-label="Back to Home" style={listStyles.headerButton}>
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -120,6 +126,7 @@ function playerLine(highlight, includeTime = false) {
 
 // The list passes the clicked highlight to the detail screen in navigation state.
 function MatchClips({ matchId, batchId }) {
+  // 1. Logic for a single match
   const navigate = useNavigate();
   const [highlights, setHighlights] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -149,6 +156,7 @@ function MatchClips({ matchId, batchId }) {
     navigate('/expanded', { state: { highlight } });
   }
 
+  // 2. Screen (JSX) for a single match and its clips
   function renderHighlight(highlight) {
     const eventName = highlight.type || 'Event';
     let time = '';
@@ -194,7 +202,7 @@ function MatchClips({ matchId, batchId }) {
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2">
                 <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
               </svg>
-              <span style={{ fontFamily: FontFamily, fontSize: '10px', fontWeight: 'bold', color: AppColors.primary, letterSpacing: '1px' }}>AI SUMMARY</span>
+              <span style={listStyles.aiLabel}>AI SUMMARY</span>
             </div>
             <p style={listStyles.aiText}>{highlight.description}</p>
           </div>
@@ -207,7 +215,7 @@ function MatchClips({ matchId, batchId }) {
     if (loading) {
       return (
         <div style={listStyles.emptyState}>
-          <p style={{ fontFamily: FontFamily, color: '#9e9e9e' }}>Loading highlights from database...</p>
+          <p style={listStyles.loadingText}>Loading highlights from database...</p>
         </div>
       );
     }
@@ -215,13 +223,13 @@ function MatchClips({ matchId, batchId }) {
 
     return (
       <div style={listStyles.emptyState}>
-        <p style={{ fontFamily: FontFamily, fontSize: '16px', fontWeight: 'bold', color: AppColors.textPrimary, marginBottom: '8px' }}>
+        <p style={listStyles.emptyTitle}>
           No highlights found
         </p>
-        <p style={{ fontFamily: FontFamily, fontSize: '13px', color: '#9e9e9e' }}>
+        <p style={listStyles.emptyText}>
           Upload and analyze a match to see highlights here
         </p>
-        <button style={{ ...listStyles.uploadCTA, marginTop: '16px' }} onClick={() => navigate('/upload')}>
+        <button style={listStyles.uploadCTA} onClick={() => navigate('/upload')}>
           Upload Video
         </button>
       </div>
@@ -252,7 +260,7 @@ function MatchClips({ matchId, batchId }) {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2">
             <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
           </svg>
-          <span style={{ fontFamily: FontFamily, fontSize: '11px', fontWeight: 'bold', color: AppColors.primary, letterSpacing: '1px' }}>
+          <span style={listStyles.summaryLabel}>
             AI-POWERED • {highlights.length} EVENTS DETECTED
           </span>
         </div>
@@ -265,7 +273,8 @@ function MatchClips({ matchId, batchId }) {
   );
 }
 
-export function ExpandedHighlightView() {
+function ExpandedHighlightView() {
+  // 1. Logic for the selected highlight
   const navigate = useNavigate();
   const { state } = useLocation();
   const highlight = state?.highlight;
@@ -286,6 +295,7 @@ export function ExpandedHighlightView() {
   const homeCode = highlight.teamHome?.substring(0, 3).toUpperCase() || 'RMA';
   const awayCode = highlight.teamAway?.substring(0, 3).toUpperCase() || 'BAR';
 
+  // 2. Screen (JSX) for one highlight
   return (
     <div style={detailStyles.container}>
       <div style={detailStyles.topBar}>
@@ -317,7 +327,7 @@ export function ExpandedHighlightView() {
               autoPlay={false}
               preload="metadata"
               playsInline
-              style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '16px' }}
+              style={detailStyles.clipVideo}
             >
               Your browser does not support video playback.
             </video>
@@ -416,8 +426,14 @@ export function ExpandedHighlightView() {
 }
 
 // Styles for the list and detail screens.
-// #region Appearance (collapse this in VS Code when studying the logic)
+// 3. Styles
+// #region Styles
 const listStyles = {
+  aiLabel: { fontFamily: FontFamily, fontSize: '10px', fontWeight: 'bold', color: AppColors.primary, letterSpacing: '1px' },
+  loadingText: { fontFamily: FontFamily, color: '#9e9e9e' },
+  emptyTitle: { fontFamily: FontFamily, fontSize: '16px', fontWeight: 'bold', color: AppColors.textPrimary, marginBottom: '8px' },
+  emptyText: { fontFamily: FontFamily, fontSize: '13px', color: '#9e9e9e' },
+  summaryLabel: { fontFamily: FontFamily, fontSize: '11px', fontWeight: 'bold', color: AppColors.primary, letterSpacing: '1px' },
   container: {
     backgroundColor: AppColors.backgroundLight,
     minHeight: '100vh',
@@ -470,6 +486,7 @@ const listStyles = {
     padding: '48px 24px',
   },
   uploadCTA: {
+    marginTop: '16px',
     padding: '12px 24px',
     backgroundColor: AppColors.primary,
     borderRadius: '24px',
@@ -545,6 +562,7 @@ const listStyles = {
 };
 
 const detailStyles = {
+  clipVideo: { width: '100%', height: '100%', objectFit: 'contain', borderRadius: '16px' },
   container: {
     backgroundColor: AppColors.backgroundLight,
     minHeight: '100vh',
@@ -795,4 +813,36 @@ const detailStyles = {
     gap: '6px',
   },
 };
+
+const highlightsCss = `
+/* Home > Highlights */
+.home-highlights { max-width: 1120px; margin: auto; padding: 16px 16px 40px; }
+.home-highlights > header {
+  display: grid;
+  grid-template-columns: 40px 1fr 40px;
+  align-items: center;
+  text-align: center;
+}
+.home-highlights .video-chips {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  justify-content: center;
+  padding: 16px 0 12px;
+  background: var(--background-light);
+}
+.home-highlights > p { text-align: center; color: #526056; font-size: 14px; margin: 0 0 16px; }
+.home-highlights > p button { color: #11632b; font-weight: 600; text-decoration: underline; }
+.home-highlights .history-event { background: white; }
+.home-highlights .history-event header { flex-wrap: wrap; gap: 6px 12px; }
+.home-highlights .history-event header span { color: #526056; font-size: 12px; }
+@media (max-width: 520px) {
+  .home-highlights .video-chips:has(button:nth-child(4)) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+`;
 // #endregion
+
+export { MatchHighlightsList, ExpandedHighlightView };

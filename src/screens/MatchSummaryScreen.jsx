@@ -11,8 +11,9 @@ import {
 } from '../services/eventVisibility';
 import { ClipScore, FouledPlayer } from '../components/MatchCard';
 
-export default function MatchSummaryScreen() {
-  // 1. History sends a batch ID in the URL or a single match ID in state.
+function MatchSummaryScreen() {
+  // 1. Logic
+  // History sends a batch ID in the URL or a single match ID in state.
   const { batchId } = useParams();
   const location = useLocation();
   const savedId = location.state?.matchId;
@@ -22,10 +23,13 @@ export default function MatchSummaryScreen() {
   // A new key clears the previous match's videos, score and written summary.
   let pageId = matchId || 'latest';
   if (batchId) pageId = 'batch-' + batchId;
+
+  // 2. Screen (JSX)
   return <MatchSummaryPage key={pageId} routeBatchId={batchId} matchId={matchId} location={location} />;
 }
 
 function MatchSummaryPage({ routeBatchId, matchId, location }) {
+  // 1. Logic
   const navigate = useNavigate();
   const flags = useOutletContext();
   const highlightsSection = useRef(null);
@@ -34,7 +38,7 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // 2. Read the saved match. A new upload can also send its live result.
+  // Read the saved match. A new upload can also send its live result.
   const liveResult = location.state?.result;
 
   useEffect(() => {
@@ -77,48 +81,9 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
     }
   }, [matchData, location.search]);
 
-  if (loading) {
-    return (
-      <div style={{ ...styles.container, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ textAlign: 'center' }}>
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2" style={{ animation: 'spin 1s linear infinite' }}>
-            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"></path>
-          </svg>
-          <p style={{ fontFamily: FontFamily, color: '#9e9e9e', marginTop: '16px' }}>Loading match data...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (error || !matchData) {
-    return (
-      <div style={{ ...styles.container, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
-        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#bdbdbd" strokeWidth="2">
-          <circle cx="12" cy="12" r="10"></circle>
-          <line x1="12" y1="8" x2="12" y2="12"></line>
-          <line x1="12" y1="16" x2="12.01" y2="16"></line>
-        </svg>
-        <p style={{ fontFamily: FontFamily, fontSize: '18px', fontWeight: 'bold', color: AppColors.textPrimary, marginTop: '16px', textAlign: 'center' }}>
-          No Match Data Found
-        </p>
-        <p style={{ fontFamily: FontFamily, fontSize: '13px', color: '#9e9e9e', marginTop: '8px', textAlign: 'center', maxWidth: '280px' }}>
-          {error || 'No match data available. Please upload and process a match first.'}
-        </p>
-        <button
-          style={{ marginTop: '24px', padding: '12px 32px', backgroundColor: AppColors.primary, borderRadius: '24px', border: 'none', fontFamily: FontFamily, fontSize: '14px', fontWeight: 'bold', color: '#fff', cursor: 'pointer' }}
-          onClick={() => navigate('/upload')}
-        >
-          Upload a Match
-        </button>
-        <button
-          style={{ marginTop: '12px', padding: '10px 32px', backgroundColor: 'transparent', borderRadius: '24px', border: `1px solid ${AppColors.primary}`, fontFamily: FontFamily, fontSize: '14px', color: AppColors.primary, cursor: 'pointer' }}
-          onClick={() => navigate('/home')}
-        >
-          Go Home
-        </button>
-      </div>
-    );
-  }
+  // Only read match fields after the data has arrived.
+  if (loading) return <LoadingMatch />;
+  if (error || !matchData) return <MissingMatch error={error} />;
 
   const savedMatchId = matchData.match?.matchId || matchData.match_id;
   const stateMatchId = location.state?.matchId;
@@ -127,18 +92,6 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
   const showChips = flags.summary_team_filter && flags.summary_team_chips;
   const showScoreboardButtons = flags.summary_team_filter && !flags.summary_team_chips;
   const team = flags.summary_team_filter ? selectedTeam : '';
-
-  // Changing teams clears the previous paragraph and cancels any pending request.
-  function renderWrittenSummary() {
-    if (!batchId) {
-      if (!savedMatchId) return null;
-      if (stateMatchId && String(savedMatchId) !== String(stateMatchId)) return null;
-    }
-    const saveEnabled = flags.save_written_summary === true;
-    const summaryKey = (batchId || savedMatchId) + '-' + team + '-' + saveEnabled;
-    return <WrittenMatchSummary key={summaryKey} saveEnabled={saveEnabled}
-      batchId={batchId} matchId={savedMatchId} team={team} />;
-  }
 
   function goBack() {
     if (location.state?.fromFavorites) {
@@ -158,7 +111,7 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
     }
   }
 
-  // 3. The scoreboard uses index 0 for the left team and 1 for the right.
+  // The scoreboard uses index 0 for the left team and 1 for the right.
   const matchDate = matchData.match?.matchDate;
   const dateLabel = matchDate ? new Date(matchDate).toLocaleDateString() : 'Today';
   let players = matchData.players || [];
@@ -190,57 +143,7 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
     return teamPlay?.score ?? 0;
   }
 
-  function renderScorer(player, index) {
-    const teamName = player.team_name || 'Team unavailable';
-    const shirt = player.jersey_number == null ? 'Shirt number unavailable' : '#' + player.jersey_number;
-    let name = player.player_name || player.candidate_player_name || 'Name not in roster';
-    if (player.unconfirmed) name += ' (unconfirmed)';
-
-    return (
-      <article key={index} style={{ marginBottom: 20 }}>
-        {player.player_image && (
-          <img src={resolveVideoUrl(player.player_image)} alt="Detected scorer"
-            style={{ width: 100, maxHeight: 140, objectFit: 'contain' }} />
-        )}
-        <p>{teamName} — {shirt} — {name}</p>
-      </article>
-    );
-  }
-
-  function renderScoreboardTeam(index) {
-    const name = teamNames[index];
-    let highlighted = index === 0;
-    if (showScoreboardButtons && team) highlighted = team === name;
-    const badge = (
-      <>
-        <span style={{ ...styles.teamLogo, opacity: highlighted ? 1 : 0.6 }}>
-          <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none"
-            stroke={highlighted ? AppColors.primary : '#9e9e9e'} strokeWidth="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-          </svg>
-        </span>
-        <span style={styles.teamName}>{name}</span>
-      </>
-    );
-    if (!showScoreboardButtons) return <div style={styles.teamColumn}>{badge}</div>;
-    return (
-      <button type="button" className="summary-team" style={styles.teamColumn}
-        title={'Show results for ' + name} aria-pressed={team === name} onClick={() => setSelectedTeam(name)}>
-        {badge}
-      </button>
-    );
-  }
-
-  // The empty name resets the filter to All Teams.
-  function teamChip(name) {
-    return (
-      <button type="button" aria-pressed={team === name} onClick={() => setSelectedTeam(name)}>
-        {name || 'All Teams'}
-      </button>
-    );
-  }
-
-  // 4. Filter once. The score and the original event history stay intact.
+  // Filter once. The score and the original event history stay intact.
   const allEvents = (matchData.events || []).filter(isEventVisible);
   let events = eventsForTeam(allEvents, team);
   let passTotals = [];
@@ -258,22 +161,7 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
   const goals = goalCount === 1 ? '1 goal' : goalCount + ' goals';
   const fouls = foulCount === 1 ? '1 foul' : foulCount + ' fouls';
 
-  function renderPassTeam(row) {
-    const teamStyle = flags.show_pass_details ? styles.passCard : styles.passTeam;
-    return (
-      <div key={row.team} style={teamStyle}>
-        <dt>{row.team}</dt>
-        <dd style={styles.passNumber}>{row.count}</dd>
-        {row.passes && (
-          <dd style={styles.passRows}>
-            <PassList passes={row.passes} match={matchData} label={'Passes by ' + row.team} />
-          </dd>
-        )}
-      </div>
-    );
-  }
-
-  // 5. Full-match reels include both teams. For one team play only its clips, in order.
+  // Full-match reels include both teams. For one team play only its clips, in order.
   let reelUrl = matchData.reel?.url || matchData.reelUrl;
   const showEventReels = matchData.separateGoalFoulReels ?? matchData.features?.separate_goal_foul_reels;
 
@@ -307,6 +195,86 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
     // A single clip already has its own player and caption below.
     if (videos.length < 2) return [];
     return videos;
+  }
+
+  // 2. Screen (JSX)
+  // These small pieces are used in the page below.
+  function renderScorer(player, index) {
+    const teamName = player.team_name || 'Team unavailable';
+    const shirt = player.jersey_number == null ? 'Shirt number unavailable' : '#' + player.jersey_number;
+    let name = player.player_name || player.candidate_player_name || 'Name not in roster';
+    if (player.unconfirmed) name += ' (unconfirmed)';
+
+    return (
+      <article key={index} style={styles.scorer}>
+        {player.player_image && (
+          <img src={resolveVideoUrl(player.player_image)} alt="Detected scorer"
+            style={styles.scorerPhoto} />
+        )}
+        <p>{teamName} — {shirt} — {name}</p>
+      </article>
+    );
+  }
+
+  function renderScoreboardTeam(index) {
+    const name = teamNames[index];
+    let highlighted = index === 0;
+    if (showScoreboardButtons && team) highlighted = team === name;
+    const logoStyle = { ...styles.teamLogo, opacity: highlighted ? 1 : 0.6 };
+    const badge = (
+      <>
+        <span style={logoStyle}>
+          <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none"
+            stroke={highlighted ? AppColors.primary : '#9e9e9e'} strokeWidth="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+        </span>
+        <span style={styles.teamName}>{name}</span>
+      </>
+    );
+    if (!showScoreboardButtons) return <div style={styles.teamColumn}>{badge}</div>;
+    return (
+      <button type="button" className="summary-team" style={styles.teamColumn}
+        title={'Show results for ' + name} aria-pressed={team === name} onClick={() => setSelectedTeam(name)}>
+        {badge}
+      </button>
+    );
+  }
+
+  // The empty name resets the filter to All Teams.
+  function teamChip(name) {
+    return (
+      <button type="button" aria-pressed={team === name} onClick={() => setSelectedTeam(name)}>
+        {name || 'All Teams'}
+      </button>
+    );
+  }
+
+  function renderPassTeam(row) {
+    const teamStyle = flags.show_pass_details ? styles.passCard : styles.passTeam;
+    return (
+      <div key={row.team} style={teamStyle}>
+        <dt>{row.team}</dt>
+        <dd style={styles.passNumber}>{row.count}</dd>
+        {row.passes && (
+          <dd style={styles.passRows}>
+            <PassList passes={row.passes} match={matchData} label={'Passes by ' + row.team} />
+          </dd>
+        )}
+      </div>
+    );
+  }
+
+  // Changing teams clears the previous paragraph and cancels any pending request.
+  function renderWrittenSummary() {
+    if (!batchId) {
+      if (!savedMatchId) return null;
+      if (stateMatchId && String(savedMatchId) !== String(stateMatchId)) return null;
+    }
+    const saveEnabled = flags.save_written_summary === true;
+    const summaryKey = (batchId || savedMatchId) + '-' + team + '-' + saveEnabled;
+    return <WrittenMatchSummary key={summaryKey} saveEnabled={saveEnabled}
+      batchId={batchId} matchId={savedMatchId} team={team} />;
   }
 
   function renderEvent(event, index) {
@@ -343,8 +311,10 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
     );
   }
 
+  // Main layout of the match summary.
   return (
     <div style={styles.container}>
+      <style>{summaryCss}</style>
       {/* Header */}
       <div style={styles.header}>
         <button style={styles.headerButton} aria-label={batchId ? 'Match history' : 'Home'} onClick={goBack}>
@@ -376,7 +346,7 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
                 <div style={styles.scoreDisplay}>
                   <ClipScore notice={unassignedGoalNotice(matchData)}>
                     <span style={styles.scoreNumber}>{getScore(0)}</span>
-                    <span style={{ ...styles.scoreNumber, color: `${AppColors.primary}80` }}>-</span>
+                    <span style={styles.scoreDash}>-</span>
                     <span style={styles.scoreNumber}>{getScore(1)}</span>
                   </ClipScore>
                 </div>
@@ -422,7 +392,7 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
           </div>
         </div>
 
-        {matchData.score_sheet && <section style={{ padding: 16 }}>
+        {matchData.score_sheet && <section style={styles.scorersSection}>
           <h2>Detected scorers</h2>
           {players.length === 0 && <p>No scorer identities were confirmed.</p>}
           {players.map(renderScorer)}
@@ -450,14 +420,60 @@ function MatchSummaryPage({ routeBatchId, matchId, location }) {
           </section>}
         </section>
 
-        <div style={{ height: '20px' }} />
+        <div style={styles.bottomSpace} />
       </div>
 
     </div>
   );
 }
 
+function LoadingMatch() {
+  return (
+    <div style={styles.loadingPage}>
+      <div style={styles.loadingContent}>
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2" style={styles.loadingIcon}>
+          <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"></path>
+        </svg>
+        <p style={styles.loadingMessage}>Loading match data...</p>
+      </div>
+    </div>
+  );
+}
+
+function MissingMatch({ error }) {
+  const navigate = useNavigate();
+
+  return (
+    <div style={styles.missingPage}>
+      <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="#bdbdbd" strokeWidth="2">
+        <circle cx="12" cy="12" r="10"></circle>
+        <line x1="12" y1="8" x2="12" y2="12"></line>
+        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+      </svg>
+      <p style={styles.missingTitle}>
+        No Match Data Found
+      </p>
+      <p style={styles.missingReason}>
+        {error || 'No match data available. Please upload and process a match first.'}
+      </p>
+      <button
+        style={styles.uploadButton}
+        onClick={() => navigate('/upload')}
+      >
+        Upload a Match
+      </button>
+      <button
+        style={styles.homeButton}
+        onClick={() => navigate('/home')}
+      >
+        Go Home
+      </button>
+    </div>
+  );
+}
+
 function WrittenMatchSummary({ matchId, batchId, team, saveEnabled }) {
+  // 1. Logic
   // null means we still need to check the database. An empty string means no paragraph yet.
   const [summary, setSummary] = useState(saveEnabled ? null : '');
   const [error, setError] = useState('');
@@ -515,6 +531,7 @@ function WrittenMatchSummary({ matchId, batchId, team, saveEnabled }) {
   if (error) buttonText = 'Retry written summary';
   if (summary) buttonText = 'Regenerate Summary';
 
+  // 2. Screen (JSX)
   return (
     <div className="written-match-summary">
       <div role="status" aria-live="polite">
@@ -535,6 +552,7 @@ function WrittenMatchSummary({ matchId, batchId, team, saveEnabled }) {
 
 // One reel URL plays as one video. Older matches may have one URL per goal or foul.
 function EventReel({ videos, title, main = false }) {
+  // 1. Logic
   const [videoIndex, setVideoIndex] = useState(0);
   if (videos.length === 0) return null;
 
@@ -547,6 +565,7 @@ function EventReel({ videos, title, main = false }) {
     else setVideoIndex(0);
   }
 
+  // 2. Screen (JSX)
   return (
     <figure className={main ? 'summary-highlight-card match-reel' : 'summary-highlight-card'}>
       <video
@@ -565,7 +584,7 @@ function EventReel({ videos, title, main = false }) {
 // The team totals and the build-up to a goal both use the same list.
 function PassList({ passes, match, label }) {
   return (
-    <ol aria-label={label} style={{ listStyle: 'none' }}>
+    <ol aria-label={label} style={styles.passEvents}>
       {passes.map((event, index) => (
         <li key={event.eventId ?? index}>
           <PassPlayers event={event} match={match} />
@@ -578,6 +597,7 @@ function PassList({ passes, match, label }) {
 // The left player made the pass. The right player received it.
 function PassPlayers({ event, match }) {
   const { passer, receiver } = getPassDetails(event, match);
+
   return (
     <div style={styles.passPair}>
       <span>{passer}</span>
@@ -589,6 +609,7 @@ function PassPlayers({ event, match }) {
 
 // Edit here to change the caption under each highlight.
 function HighlightEvent({ event, match, assister, passes }) {
+  // 1. Logic
   const details = goalOrFoulDetails(event, match.occurBy);
   let type, player, team, description;
 
@@ -604,6 +625,8 @@ function HighlightEvent({ event, match, assister, passes }) {
     team = event.teamName || event.team_name || event.detected_team_name;
     description = event.description || event.Description || event.eventName || event.Event_name;
   }
+
+  // 2. Screen (JSX)
   return (
     <div className="highlight-event">
       <p><strong className="highlight-event-type" data-type={type.toLowerCase()}>{type}</strong>
@@ -624,14 +647,77 @@ function HighlightEvent({ event, match, assister, passes }) {
   );
 }
 
-// #region Appearance (collapse this in VS Code when studying the logic)
+// 3. Styles
+// #region Styles
+const pageStyle = {
+  backgroundColor: AppColors.backgroundLight,
+  minHeight: '100vh',
+  fontFamily: FontFamily,
+  display: 'flex',
+  flexDirection: 'column',
+};
+
+const scoreStyle = {
+  fontFamily: FontFamily,
+  fontSize: '36px',
+  fontWeight: '800',
+};
+
 const styles = {
-  container: {
-    backgroundColor: AppColors.backgroundLight,
-    minHeight: '100vh',
+  container: pageStyle,
+  bottomSpace: { height: '20px' },
+  scorersSection: { padding: 16 },
+  scorer: { marginBottom: 20 },
+  scorerPhoto: { width: 100, maxHeight: 140, objectFit: 'contain' },
+  passEvents: { listStyle: 'none' },
+  loadingPage: { ...pageStyle, alignItems: 'center', justifyContent: 'center' },
+  loadingContent: { textAlign: 'center' },
+  loadingIcon: { animation: 'spin 1s linear infinite' },
+  loadingMessage: { fontFamily: FontFamily, color: '#9e9e9e', marginTop: '16px' },
+  missingPage: {
+    ...pageStyle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: '24px',
+  },
+  missingTitle: {
     fontFamily: FontFamily,
-    display: 'flex',
-    flexDirection: 'column',
+    fontSize: '18px',
+    fontWeight: 'bold',
+    color: AppColors.textPrimary,
+    marginTop: '16px',
+    textAlign: 'center',
+  },
+  missingReason: {
+    fontFamily: FontFamily,
+    fontSize: '13px',
+    color: '#9e9e9e',
+    marginTop: '8px',
+    textAlign: 'center',
+    maxWidth: '280px',
+  },
+  uploadButton: {
+    marginTop: '24px',
+    padding: '12px 32px',
+    backgroundColor: AppColors.primary,
+    borderRadius: '24px',
+    border: 'none',
+    fontFamily: FontFamily,
+    fontSize: '14px',
+    fontWeight: 'bold',
+    color: '#fff',
+    cursor: 'pointer',
+  },
+  homeButton: {
+    marginTop: '12px',
+    padding: '10px 32px',
+    backgroundColor: 'transparent',
+    borderRadius: '24px',
+    border: `1px solid ${AppColors.primary}`,
+    fontFamily: FontFamily,
+    fontSize: '14px',
+    color: AppColors.primary,
+    cursor: 'pointer',
   },
   scrollContent: {
     flex: 1,
@@ -722,11 +808,8 @@ const styles = {
     alignItems: 'center',
     gap: '8px',
   },
-  scoreNumber: {
-    fontFamily: FontFamily,
-    fontSize: '36px',
-    fontWeight: '800',
-  },
+  scoreNumber: scoreStyle,
+  scoreDash: { ...scoreStyle, color: `${AppColors.primary}80` },
   aiInsight: {
     padding: '8px 16px',
   },
@@ -847,4 +930,52 @@ const styles = {
     lineHeight: 1.5,
   },
 };
+
+// CSS for team buttons, videos and the written summary.
+const summaryCss = `
+.summary-team, .summary-all-teams {
+  color: var(--text-primary);
+  border: 1px solid #c9dfcf;
+  border-radius: 16px;
+  background: white;
+  padding: 10px 20px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.summary-all-teams {
+  margin-top: 8px;
+  border-radius: 24px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.summary-team:hover, .summary-all-teams:hover { border-color: #22aa4d; background: #f2fcf4; }
+.summary-team[aria-pressed="true"] { background: #edfff1; border-color: #19a646; color: #11632b; }
+.summary-all-teams[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); }
+.summary-team:focus-visible, .summary-all-teams:focus-visible { outline: 2px solid #11632b; outline-offset: 3px; }
+@media (max-width: 480px) {
+  .summary-team { padding: 8px 2px; width: 32%; }
+  .summary-all-teams { padding: 8px 7px; font-size: 12px; }
+}
+.summary-highlights { padding: 24px 16px; width: 100%; max-width: 1328px; margin: 0 auto; }
+.summary-highlights h2 { font-size: 18px; font-weight: 700; margin-bottom: 18px; }
+.summary-highlight-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 640px)); justify-content: center; gap: 24px; }
+.summary-highlight-card { margin: 0; min-width: 0; background: white; border: 1px solid #e0e8e1; border-radius: 14px; overflow: hidden; }
+.summary-highlight-card.match-reel { grid-column: 1 / -1; width: 100%; max-width: 840px; justify-self: center; }
+.summary-highlight-card video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #102213; }
+.summary-highlight-card figcaption { font-size: 14px; font-weight: 600; padding: 14px 18px; }
+.highlight-event { margin-top: 6px; font-size: 14px; font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
+.highlight-event-type { color: #44564b; text-transform: capitalize; }
+.highlight-event-type[data-type="goal"] { color: #167532; }
+.highlight-event-description { color: #526056; }
+.events-without-clips { margin-top: 24px; }
+
+.written-match-summary p { margin-top: 12px; line-height: 1.6; }
+.written-match-summary [role="alert"] { color: #96281d; }
+.written-match-summary button { margin-top: 14px; padding: 10px 16px; border-radius: 10px; background: var(--primary); color: var(--text-primary); font-weight: 600; }
+.written-match-summary button:disabled { opacity: .6; cursor: wait; }
+`;
 // #endregion
+
+export default MatchSummaryScreen;

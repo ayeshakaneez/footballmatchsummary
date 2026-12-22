@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { fetchFeatures, signOut } from './services/api';
 import { databaseFavoritesEnabled } from './services/favorites';
+import { MatchCardStyles } from './components/MatchCard';
 import { AppColors, FontFamily } from './theme';
 import SplashScreen from './screens/SplashScreen';
 import { SignInScreen, SignUpScreen } from './screens/AuthScreen';
@@ -14,46 +15,7 @@ import PerformanceScreen from './screens/PerformanceScreen';
 import HomeScreen from './screens/HomeScreen';
 import PlayerPhotos from './screens/PlayerPhotos';
 
-export default function App() {
-  return (
-    <BrowserRouter>
-      <div style={{ backgroundColor: AppColors.backgroundLight, minHeight: '100vh' }}>
-        <Routes>
-          {/* Splash and the account forms read the same switches as Home. */}
-          <Route element={<AppLayout hideNavigation />}>
-            <Route path="/" element={<SplashScreen />} />
-            <Route path="/signin" element={<SignInScreen />} />
-            <Route path="/signup" element={<SignUpScreen />} />
-          </Route>
-
-          {/* Edit here to connect a new URL to a screen with the bottom bar. */}
-          <Route element={<AppLayout />}>
-            <Route path="/home" element={<HomeScreen />} />
-            <Route path="/predictions" element={<MatchHistoryScreen />} />
-            <Route path="/favorites" element={<MatchHistoryScreen favoritesOnly />} />
-            <Route path="/performance" element={<PerformanceScreen />} />
-            <Route path="/player-photos" element={<PlayerPhotos />} />
-            <Route path="/summary" element={<MatchSummaryScreen />} />
-            <Route path="/summary/batch/:batchId" element={<MatchSummaryScreen />} />
-            <Route path="/upload" element={<UploadScreen />} />
-          </Route>
-
-          {/* These pages use the same feature flags without the bottom bar. */}
-          <Route element={<AppLayout hideNavigation />}>
-            <Route path="/processing" element={<ProcessingScreen />} />
-            <Route path="/batches/:batchId" element={<BatchAnalysis />} />
-            <Route path="/highlights" element={<MatchHighlightsList />} />
-          </Route>
-
-          {/* Both detail URLs open the same highlight screen. */}
-          <Route path="/highlight-detail" element={<ExpandedHighlightView />} />
-          <Route path="/expanded" element={<ExpandedHighlightView />} />
-        </Routes>
-      </div>
-    </BrowserRouter>
-  );
-}
-
+// 1. Logic for loading the feature switches
 // Each page checks features.yaml through GET /api/features.
 function usePageSettings(page) {
   const [settings, setSettings] = useState({ flags: {} });
@@ -96,6 +58,7 @@ function usePageSettings(page) {
 }
 
 function AppLayout({ hideNavigation = false }) {
+  // 1. Logic for the current page and the bottom bar
   const navigate = useNavigate();
   const location = useLocation();
   const page = location.pathname;
@@ -145,6 +108,7 @@ function AppLayout({ hideNavigation = false }) {
     navigate('/signin');
   }
 
+  // 2. Screen (JSX) shared by all pages in this layout
   return (
     <div style={styles.container}>
       {onHome && <div style={styles.header}>
@@ -174,6 +138,7 @@ function AppLayout({ hideNavigation = false }) {
 }
 
 function NavItem({ icon, label, to, currentSection }) {
+  // 1. Logic for one navigation button
   const onPage = useMatch(to);
   let current;
   if (onPage) current = 'page';
@@ -181,6 +146,7 @@ function NavItem({ icon, label, to, currentSection }) {
 
   const color = current ? AppColors.primary : '#707870';
 
+  // 2. Screen (JSX) for the icon and its label
   return (
     <Link to={to} style={{ ...styles.navItem, color }} aria-current={current}>
       <svg
@@ -204,8 +170,55 @@ function NavItem({ icon, label, to, currentSection }) {
   );
 }
 
-// #region Appearance (collapse this in VS Code when studying the logic)
+// Routes choose which screen appears inside Outlet.
+function App() {
+  return (
+    <BrowserRouter>
+      <div style={styles.app}>
+        <MatchCardStyles />
+        <Routes>
+          {/* Splash and the account forms read the same switches as Home. */}
+          <Route element={<AppLayout hideNavigation />}>
+            <Route path="/" element={<SplashScreen />} />
+            <Route path="/signin" element={<SignInScreen />} />
+            <Route path="/signup" element={<SignUpScreen />} />
+          </Route>
+
+          {/* Edit here to connect a new URL to a screen with the bottom bar. */}
+          <Route element={<AppLayout />}>
+            <Route path="/home" element={<HomeScreen />} />
+            <Route path="/predictions" element={<MatchHistoryScreen />} />
+            <Route path="/favorites" element={<MatchHistoryScreen favoritesOnly />} />
+            <Route path="/performance" element={<PerformanceScreen />} />
+            <Route path="/player-photos" element={<PlayerPhotos />} />
+            <Route path="/summary" element={<MatchSummaryScreen />} />
+            <Route path="/summary/batch/:batchId" element={<MatchSummaryScreen />} />
+            <Route path="/upload" element={<UploadScreen />} />
+          </Route>
+
+          {/* These pages use the same feature flags without the bottom bar. */}
+          <Route element={<AppLayout hideNavigation />}>
+            <Route path="/processing" element={<ProcessingScreen />} />
+            <Route path="/batches/:batchId" element={<BatchAnalysis />} />
+            <Route path="/highlights" element={<MatchHighlightsList />} />
+          </Route>
+
+          {/* Both detail URLs open the same highlight screen. */}
+          <Route path="/highlight-detail" element={<ExpandedHighlightView />} />
+          <Route path="/expanded" element={<ExpandedHighlightView />} />
+        </Routes>
+      </div>
+    </BrowserRouter>
+  );
+}
+
+// 3. Styles
+// #region Styles
 const styles = {
+  app: {
+    backgroundColor: AppColors.backgroundLight,
+    minHeight: '100vh',
+  },
   container: {
     minHeight: '100vh',
     paddingBottom: 'calc(60px + env(safe-area-inset-bottom, 0px))',
@@ -274,3 +287,5 @@ const styles = {
   },
 };
 // #endregion
+
+export default App;
