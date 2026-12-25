@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
 import { signIn, signUp } from '../services/api';
+import { FootyLogo } from './SplashScreen';
 
-function AuthForm({ isSignUp }) {
+function AuthScreen({ isSignUp = false }) {
   // 1. Logic shared by Sign In and Sign Up
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
@@ -22,31 +23,7 @@ function AuthForm({ isSignUp }) {
     setError('');
   }
 
-  // Sign Up sends these three fields to register() in users.py.
-  async function createAccount() {
-    const form = { fullName: name, email: email, password: password };
-    const result = await signUp(form);
-    if (!result.success) {
-      setError(result.message || 'Sign up failed');
-      return;
-    }
-    navigate('/signin');
-  }
-
-  // Sign In sends these two fields to login() in users.py.
-  async function logIn() {
-    const form = { Email: email, Password: password };
-    const result = await signIn(form);
-    if (!result.success) {
-      setError(result.message || 'Invalid email or password');
-      return;
-    }
-    const user = { ...result.user, favoriteToken: result.favoriteToken };
-    localStorage.setItem('user', JSON.stringify(user));
-    navigate('/home');
-  }
-
-  // Both forms start here when the user presses the main button.
+  // The form calls this when the user presses Sign Up or Sign In.
   async function handleSubmit(event) {
     event.preventDefault();
 
@@ -63,9 +40,19 @@ function AuthForm({ isSignUp }) {
 
     try {
       if (isSignUp) {
-        await createAccount();
+        const result = await signUp({ fullName: name, email, password });
+        if (result.success) navigate('/signin');
+        else setError(result.message || 'Sign up failed');
       } else {
-        await logIn();
+        // Store the signed-in account before opening Home.
+        const result = await signIn({ Email: email, Password: password });
+        if (result.success) {
+          const user = { ...result.user, favoriteToken: result.favoriteToken };
+          localStorage.setItem('user', JSON.stringify(user));
+          navigate('/home');
+        } else {
+          setError(result.message || 'Invalid email or password');
+        }
       }
     } catch (error) {
       if (!error.status) {
@@ -80,47 +67,37 @@ function AuthForm({ isSignUp }) {
     }
   }
 
+  // The same form displays different text for each route.
+  let subtitle = 'Smart Football Analytics';
   let submitLabel = 'Sign In';
+  let question = "Don't have an account?";
   let switchLabel = 'Sign Up';
   let switchPage = '/signup';
   if (isSignUp) {
+    subtitle = 'Create Your Account';
     submitLabel = 'Sign Up';
+    question = 'Already have an account?';
     switchLabel = 'Sign In';
     switchPage = '/signin';
   }
 
-  const buttonStyle = loading ? loadingButton : styles.submitButton;
-  const passwordStyle = confirmError ? invalidPassword : styles.input;
+  let buttonStyle = styles.submitButton;
+  if (loading) buttonStyle = loadingButton;
+  let passwordStyle = styles.input;
+  if (confirmError) passwordStyle = invalidPassword;
 
   // 2. Screen (JSX)
   return (
-    <div style={styles.container}>
+    <div className="auth-screen" style={styles.container}>
+      <style>{authCss}</style>
       <div style={styles.content}>
-        <div style={styles.logoContainer}>
-          <div style={styles.logoOuter}>
-            <div style={styles.logoInner}>
-              <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                <line x1="3" y1="9" x2="21" y2="9"></line>
-                <line x1="9" y1="21" x2="9" y2="9"></line>
-              </svg>
-            </div>
-            <div style={styles.soccerBadge}>
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={AppColors.white} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <path d="M12 2a10 10 0 0 0 0 20"></path>
-              </svg>
-            </div>
-          </div>
-        </div>
+        <FootyLogo sizes={styles} />
 
         <h1 style={styles.title}>
           <span style={styles.titleFooty}>Footy</span>
           <span style={styles.titleAI}>AI</span>
         </h1>
-        <p style={styles.subtitle}>
-          {isSignUp ? 'Create Your Account' : 'Smart Football Analytics'}
-        </p>
+        <p style={styles.subtitle}>{subtitle}</p>
 
         <form style={styles.form} onSubmit={handleSubmit}>
           {error && <div style={styles.error}>{error}</div>}
@@ -155,9 +132,7 @@ function AuthForm({ isSignUp }) {
         </form>
 
         <div style={styles.switchContainer}>
-          <p style={styles.switchText}>
-            {isSignUp ? 'Already have an account?' : "Don't have an account?"}
-          </p>
+          <p style={styles.switchText}>{question}</p>
           <button style={styles.switchButton} onClick={() => navigate(switchPage)}>
             {switchLabel}
           </button>
@@ -167,17 +142,18 @@ function AuthForm({ isSignUp }) {
   );
 }
 
-// Using separate screens resets the form when you switch between them.
-function SignInScreen() {
-  return <AuthForm isSignUp={false} />;
-}
-
-function SignUpScreen() {
-  return <AuthForm isSignUp={true} />;
-}
-
 // 3. Styles
 // #region Styles
+const authCss = `
+@media (max-width: 600px), (max-height: 520px) {
+  .auth-screen { --auth-input-size: 16px; }
+  .auth-screen button { min-height: 44px; }
+}
+@media (max-height: 630px) {
+  .auth-screen { --auth-padding: 12px; --auth-gap: 10px; }
+}
+`;
+
 const styles = {
   submitButton: {
     width: '100%',
@@ -196,14 +172,15 @@ const styles = {
 
   container: {
     backgroundColor: AppColors.backgroundLight,
-    minHeight: '100vh',
+    minHeight: '100dvh',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: '20px',
+    padding: 'var(--auth-padding, 20px) 20px',
     fontFamily: FontFamily,
   },
   content: {
+    minWidth: 0,
     width: '100%',
     maxWidth: '320px',
     display: 'flex',
@@ -211,12 +188,12 @@ const styles = {
     alignItems: 'center',
   },
   logoContainer: {
-    marginBottom: '20px',
+    marginBottom: 'clamp(12px, 2.5dvh, 20px)',
   },
   logoOuter: {
     position: 'relative',
-    width: '100px',
-    height: '100px',
+    width: 'clamp(72px, 13dvh, 100px)',
+    aspectRatio: '1',
   },
   logoInner: {
     width: '100%',
@@ -260,13 +237,13 @@ const styles = {
     fontWeight: '300',
     color: AppColors.textSecondary,
     letterSpacing: '1px',
-    margin: '0 0 32px 0',
+    margin: '0 0 clamp(16px, 4dvh, 32px)',
   },
   form: {
     width: '100%',
     display: 'flex',
     flexDirection: 'column',
-    gap: '16px',
+    gap: 'var(--auth-gap, 16px)',
   },
   inputContainer: {
     width: '100%',
@@ -278,11 +255,12 @@ const styles = {
     border: `1px solid ${AppColors.primary}33`,
     backgroundColor: AppColors.white,
     fontFamily: FontFamily,
-    fontSize: '14px',
+    fontSize: 'var(--auth-input-size, 14px)',
     outline: 'none',
     boxSizing: 'border-box',
   },
   error: {
+    overflowWrap: 'anywhere',
     width: '100%',
     padding: '10px',
     backgroundColor: '#ffebee',
@@ -300,9 +278,12 @@ const styles = {
   },
   switchContainer: {
     display: 'flex',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    textAlign: 'center',
     alignItems: 'center',
     gap: '8px',
-    marginTop: '24px',
+    marginTop: 'clamp(12px, 3dvh, 24px)',
   },
   switchText: {
     fontFamily: FontFamily,
@@ -325,4 +306,4 @@ const loadingButton = { ...styles.submitButton, cursor: 'not-allowed', opacity: 
 const invalidPassword = { ...styles.input, border: '1.5px solid #c62828' };
 // #endregion
 
-export { SignInScreen, SignUpScreen };
+export default AuthScreen;

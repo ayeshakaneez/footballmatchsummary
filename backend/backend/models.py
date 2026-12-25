@@ -22,6 +22,13 @@ class User(Base):
     logs: Mapped[list["UserLog"]] = relationship(back_populates="user")
 
 
+# CREATE TABLE users (
+#     user_id INT PRIMARY KEY IDENTITY(1,1),
+#     username VARCHAR(100) NOT NULL UNIQUE, Equilent to this
+#     email VARCHAR(150) NOT NULL UNIQUE,
+#     password_hash VARCHAR(255) NOT NULL
+# );
+
 class Favorite(Base):
     __tablename__ = "favorites"
 

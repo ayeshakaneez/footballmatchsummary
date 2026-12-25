@@ -66,23 +66,24 @@ def list_favorites(user_id: int = Depends(favorite_owner), db: Session = Depends
     return result.scalars().all()
 
 
-def check_card(db, card_id):
-    # Use the same list as the screen so a batch can only be saved as one card.
-    for card in processing.match_history(db=db):
-        if "batchId" in card:
-            key = "batch:" + card["batchId"]
-        else:
-            key = "match:" + str(card["matchId"])
-        if key == card_id:
-            return
-    raise HTTPException(404, "This match is no longer in History.")
-
-
 @router.put("/{card_id}")
 def add_favorite(card_id: str, user_id: int = Depends(favorite_owner), db: Session = Depends(get_db)):
     # History deletion takes the same lock. A card cannot disappear while we save it.
     with batches.LOCK:
-        check_card(db, card_id)
+        # Only visible cards can be saved. A batch has one bookmark for all clips.
+        found = False
+        for card in processing.match_history(db=db):
+            if "batchId" in card:
+                key = "batch:" + card["batchId"]
+            else:
+                key = "match:" + str(card["matchId"])
+            if key == card_id:
+                found = True
+                break
+        if not found:
+            raise HTTPException(404, "This match is no longer in History.")
+
+        # Pressing Save twice should leave just one bookmark.
         saved = list_favorites(user_id, db)
         if card_id in saved:
             return saved

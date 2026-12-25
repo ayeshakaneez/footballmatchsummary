@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import * as eventVisibility from '../src/services/eventVisibility.js';
+import * as performance from '../src/services/performance.js';
 import vm from 'node:vm';
-import { createElement, useState } from 'react';
+import { createElement, Fragment, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { transformWithOxc } from 'vite';
 
 const file = new URL('../src/components/MatchCard.jsx', import.meta.url);
 const { code } = await transformWithOxc(await readFile(file, 'utf8'), 'MatchCard.jsx', {
-  jsx: { runtime: 'classic', pragma: 'element' },
+  jsx: { runtime: 'classic', pragma: 'element', pragmaFrag: 'Fragment' },
 });
 
 async function setup(match, confirmed = true) {
@@ -20,27 +22,32 @@ async function setup(match, confirmed = true) {
   };
   const imports = {
     react: { useState },
-    'react-router-dom': { Link: 'a', useNavigate: () => assert.fail },
-    '../services/eventVisibility': { goalOrFoulDetails: assert.fail },
+    'react-router-dom': { Link: () => null, useNavigate: () => assert.fail, useOutletContext: () => ({ delete_match: true }) },
+    '../theme': { AppColors: {}, FontFamily: 'test' },
+    '../services/eventVisibility': eventVisibility,
+    '../services/performance': performance,
+    './MatchEvents': { default: () => null, FouledPlayer: () => null },
     '../services/api': {
-      resolveVideoUrl: assert.fail,
       deleteMatch(card) { calls.push(['delete', card]); return request.promise; },
     },
   };
-  let onClick;
+  let handleDelete;
   function element(tag, props, ...children) {
-    if (tag === 'button') onClick = props.onClick;
+    if (props?.className === 'delete-match') handleDelete = props.onClick;
     return createElement(tag, props, ...children);
   }
-  const context = vm.createContext({ window, element });
+  const context = vm.createContext({ window, element, Fragment });
   const button = new vm.SourceTextModule(code, { context });
   await button.link(name => new vm.SyntheticModule(Object.keys(imports[name]), function () {
     for (const [key, value] of Object.entries(imports[name])) this.setExport(key, value);
   }, { context }));
   await button.evaluate();
-  const onDeleted = card => calls.push(['removed', card]);
-  renderToStaticMarkup(createElement(button.namespace.DeleteMatchButton, { match, onDeleted }));
-  const click = () => onClick({ stopPropagation() { calls.push('stop'); } });
+  renderToStaticMarkup(createElement(button.namespace.default, {
+    match,
+    favorites: { isFavorite: () => false },
+    onDeleted: card => calls.push(['removed', card]),
+  }));
+  const click = () => handleDelete({ stopPropagation() { calls.push('stop'); } }, match);
   return { calls, click, request };
 }
 

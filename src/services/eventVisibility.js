@@ -1,4 +1,5 @@
-// Screens read saved matches and live uploads. Each uses different field names.
+// Shared display rules for History, Home and Summary. A saved event uses eventType.
+// A live upload or an older saved event can have a different field name.
 function eventType(event) {
   return event.eventType || event.Event_type || event.event || event.type || '';
 }
@@ -27,14 +28,19 @@ export function goalOrFoulDetails(event, occurrences = []) {
   const type = eventType(event).toLowerCase();
   if (type !== 'goal' && type !== 'foul') return null;
 
-  // First choose who scored or committed the foul.
-  const isGoal = type === 'goal';
-  const role = isGoal ? 'scorer' : 'fouler';
-  const unknownPlayer = isGoal ? 'Scorer unknown' : 'Fouler unknown';
+  // Choose the right label and player role before looking for a name.
+  let label = 'Goal';
+  let role = 'scorer';
+  let unknownPlayer = 'Scorer unknown';
+  if (type === 'foul') {
+    label = 'Foul';
+    role = 'fouler';
+    unknownPlayer = 'Fouler unknown';
+  }
   let actor = event.actors?.find(player => player.role === role);
   if (!actor) {
     // Older uploads can store a scorer or a fouler under "scorer".
-    if (isGoal || event.scorer?.role === role) actor = event.scorer;
+    if (type === 'goal' || event.scorer?.role === role) actor = event.scorer;
   }
 
   let name = event.playerName || actor?.player_name;
@@ -46,10 +52,24 @@ export function goalOrFoulDetails(event, occurrences = []) {
   if (type === 'foul' && name) fouledPlayer = findFouledPlayer(event, occurrences);
 
   return {
-    label: isGoal ? 'Goal' : 'Foul',
+    label,
     player: playerLabel(name || unknownPlayer, number),
     team: event.teamName || event.team_name || actor?.team_name || 'Team unknown',
     fouledPlayer,
+  };
+}
+
+// A highlight can also show a shot, card or another event from the API.
+export function getEventCaption(event, match) {
+  const details = goalOrFoulDetails(event, match.occurBy);
+  if (details) return details;
+
+  const type = eventType(event) || 'Event';
+  return {
+    label: type.replace(/_/g, ' '),
+    player: event.playerName || event.detected_player_name || event.detectedPlayerName || event.player,
+    team: event.teamName || event.team_name || event.detected_team_name,
+    description: event.description || event.Description || event.eventName || event.Event_name,
   };
 }
 
@@ -82,21 +102,16 @@ export function isPass(event) {
   return type === 'pass' || type === 'cross';
 }
 
-// A saved event can involve several players. Match both the event ID and role.
-function findParticipant(event, match, role) {
-  if (event.eventId != null) {
-    for (const row of match.occurBy || []) {
-      if (row.eventId === event.eventId && row.role === role) return row;
-    }
-  }
-
-  const actor = event.actors?.find(row => row.role === role);
-  if (actor) return actor;
-  if (role === 'scorer') return event.scorer || event;
-}
-
+// Labels for passes, assists and the passes leading to a goal.
 function eventPlayer(event, match, role) {
-  const person = findParticipant(event, match, role);
+  // Saved matches list the people in occurBy. A live upload lists actors on the event.
+  let person;
+  if (event.eventId != null) {
+    const occurrences = match.occurBy || [];
+    person = occurrences.find(row => row.eventId === event.eventId && row.role === role);
+  }
+  if (!person) person = event.actors?.find(row => row.role === role);
+  if (!person && role === 'scorer') person = event.scorer || event;
   if (!person) return null;
 
   // Prefer the name and shirt seen in this match. Use the roster to fill gaps.
@@ -106,12 +121,17 @@ function eventPlayer(event, match, role) {
   }
   const recordedName = person.detectedPlayerName || person.player_name || person.playerName;
   let name = (recordedName || rosterPlayer?.name || '').trim();
-  const unknown = ['unknown', 'unknown player'].includes(name.toLowerCase());
+  const lowerName = name.toLowerCase();
+  const unknown = lowerName === 'unknown' || lowerName === 'unknown player';
   if (person.unconfirmed || person.identityUnconfirmed || unknown) name = '';
 
   const recordedNumber = person.detectedJerseyNo ?? person.jersey_number ?? person.jerseyNumber;
   const number = recordedNumber ?? rosterPlayer?.jerseyNo;
   if (!name && (number == null || number === '')) return null;
+
+  // Keep a shirt-only label when identification did not supply a name.
+  let label = '#' + number;
+  if (name) label = playerLabel(name, number);
 
   const team = person.teamName || person.team_name || event.teamName || event.team_name || '';
   return {
@@ -119,7 +139,7 @@ function eventPlayer(event, match, role) {
     team: team.trim().toLowerCase(),
     name,
     number,
-    label: name ? playerLabel(name, number) : '#' + number,
+    label,
     endTime: person.endTime ?? event.end_frame,
   };
 }
@@ -137,7 +157,9 @@ export function getPassDetails(event, match) {
 function samePlayer(first, second) {
   if (!first || !second || first.team !== second.team) return false;
   if (first.id != null && second.id != null) return first.id === second.id;
-  if (first.number != null && second.number != null) return String(first.number) === String(second.number);
+  if (first.number != null && second.number != null) {
+    return String(first.number) === String(second.number);
+  }
   if (first.name && second.name) return first.name.toLowerCase() === second.name.toLowerCase();
   return null; // A name alone cannot be compared with a shirt number alone.
 }
@@ -187,8 +209,7 @@ export function getGoalBuildUp(goal, match) {
     if (receiver.endTime > before || passer.endTime > before) break;
 
     // Reject a final passer who contradicts a known assist.
-    const checkAssister = passes.length === 0 && assister;
-    if (checkAssister && samePlayer(passer, assister) === false) break;
+    if (passes.length === 0 && assister && samePlayer(passer, assister) === false) break;
 
     passes.unshift(event); // Put older passes first for the screen.
     if (passes.length === maxPasses) break;
@@ -198,7 +219,7 @@ export function getGoalBuildUp(goal, match) {
   return passes;
 }
 
-// A foul belongs to the player who committed it, not the player who was fouled.
+// Use the team of the player who committed the foul.
 function eventTeam(event) {
   const savedTeam = event.teamName || event.team_name || event.detected_team_name;
   if (savedTeam) return savedTeam.trim();
@@ -209,8 +230,27 @@ function eventTeam(event) {
   if (!role) return '';
   const player = event.actors?.find(actor => actor.role === role);
   if (player?.team_name) return player.team_name.trim();
-  if (role === 'scorer' || event.scorer?.role === role) return event.scorer?.team_name?.trim() || '';
+  if (role === 'scorer' || event.scorer?.role === role) {
+    return event.scorer?.team_name?.trim() || '';
+  }
   return '';
+}
+
+// A saved match and a new upload store their team names in different places.
+export function getTeamNames(match, liveResult = match, navigationState) {
+  function getTeamName(index) {
+    const savedTeam = match.teams?.[index];
+    const storedName = savedTeam?.teamName || savedTeam?.T_name;
+    if (storedName) return storedName;
+
+    const detectedName = liveResult?.score_sheet?.[index]?.team_name;
+    if (detectedName) return detectedName;
+
+    if (index === 0) return liveResult?.team_a_name || navigationState?.team1Name || 'Home';
+    return liveResult?.team_b_name || navigationState?.team2Name || 'Away';
+  }
+
+  return [getTeamName(0), getTeamName(1)];
 }
 
 export function eventsForTeam(events, team) {
@@ -233,7 +273,8 @@ export function countPassesByTeam(events, teamNames, showDetails = false) {
     let team = eventTeam(event);
     if (!team || team === 'unknown_team') team = 'Team unconfirmed';
 
-    let row = totals.find(item => item.team.toLowerCase() === team.toLowerCase());
+    const teamName = team.toLowerCase();
+    let row = totals.find(item => item.team.toLowerCase() === teamName);
     if (!row) {
       row = { team, count: 0 };
       totals.push(row);
@@ -245,6 +286,24 @@ export function countPassesByTeam(events, teamNames, showDetails = false) {
     }
   }
   return totals;
+}
+
+// History shows exact goals and fouls. Preserve their original video order.
+export function getHistoryEvents(match) {
+  const groups = { All: [], Goals: [], Fouls: [] };
+  for (const event of match.events || []) {
+    if (event.eventType === 'goal') {
+      groups.Goals.push(event);
+    } else if (event.eventType === 'foul') {
+      groups.Fouls.push(event);
+    } else {
+      continue;
+    }
+    groups.All.push(event);
+  }
+  // groups.All = groups.Goals.concat(groups.Fouls);
+
+  return groups;
 }
 
 // Home and the summary also count older event names containing "goal" or "foul".
@@ -259,6 +318,11 @@ export function countGoalsAndFouls(events) {
   return { goalCount, foulCount };
 }
 
+// Match older and newer video fields in the same order everywhere in Summary.
+export function eventClipPath(event) {
+  return event.clip_url || event.clipFileLocation || event.video_path || event.VideoPath;
+}
+
 export function visibleClips(data, resolveUrl = url => url) {
   // Start with the server's video order. Each URL gets one list of events.
   const clipsByUrl = new Map();
@@ -270,7 +334,7 @@ export function visibleClips(data, resolveUrl = url => url) {
 
   // Older results sometimes store a video only on its event.
   for (const event of data.events || []) {
-    const path = event.clip_url || event.clipFileLocation || event.video_path || event.VideoPath;
+    const path = eventClipPath(event);
     if (!path || !isEventVisible(event)) continue;
 
     // Two chunks can both have a goal-01.mp4. Match on the full URL.
@@ -303,9 +367,17 @@ export function unassignedGoalNotice(match) {
   let assigned = 0;
   for (const row of scores) assigned += Number(row.score || 0);
   if (goals <= assigned) return '';
-  const total = goals === 1 ? '1 goal' : `${goals} goals`;
+  let total = goals + ' goals';
+  if (goals === 1) total = '1 goal';
   if (!assigned) return `${total} · team unconfirmed`;
   return `${total} · ${goals - assigned} unassigned`;
+}
+
+// A saved score belongs to a team ID. The order of the score rows can change.
+export function getSavedScore(match, index) {
+  const teamId = match.teams?.[index]?.teamId;
+  const result = match.play?.find(row => row.teamId === teamId);
+  return result?.score ?? 0;
 }
 
 // Highlight captions
@@ -326,9 +398,6 @@ function highlightPlayerLabel(event) {
 export function highlightForScreen(summary, event, videoPath, clipNumber) {
   const home = summary.teams?.[0];
   const away = summary.teams?.[1];
-  const homePlay = summary.play?.find(play => play.teamId === home?.teamId);
-  const awayPlay = summary.play?.find(play => play.teamId === away?.teamId);
-
   const details = goalOrFoulDetails(event, summary.occurBy);
   const eventType = event.eventType || 'Event';
   const team = event.teamName || 'Match';
@@ -358,7 +427,7 @@ export function highlightForScreen(summary, event, videoPath, clipNumber) {
     teamHome: home?.teamName || 'Team 1',
     teamAway: away?.teamName || 'Team 2',
     scoreNotice: unassignedGoalNotice(summary),
-    scoreHome: homePlay?.score ?? 0,
-    scoreAway: awayPlay?.score ?? 0,
+    scoreHome: getSavedScore(summary, 0),
+    scoreAway: getSavedScore(summary, 1),
   };
 }

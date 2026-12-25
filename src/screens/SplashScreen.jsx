@@ -5,6 +5,7 @@ import { AppColors, FontFamily } from '../theme';
 // 1. Logic
 // Edit here to change how long the welcome screen stays open. 1000 ms = 1 second.
 const splashDurationMs = 3000;
+const progressLimit = 65;
 
 function SplashScreen() {
   const flags = useOutletContext();
@@ -15,12 +16,14 @@ function SplashScreen() {
     const startTime = Date.now();
     const timer = setTimeout(() => setFinished(true), splashDurationMs);
 
-    // The splash animation fills the bar up to 65% before the next screen opens.
+    // Update the progress bar until the timer finishes.
     function updateProgress() {
       const elapsedMs = Date.now() - startTime;
       const fraction = Math.min(elapsedMs / splashDurationMs, 1);
-      setPercent(65 * fraction);
-      if (elapsedMs < splashDurationMs) frame = requestAnimationFrame(updateProgress);
+      setPercent(progressLimit * fraction);
+      if (elapsedMs < splashDurationMs) {
+        frame = requestAnimationFrame(updateProgress);
+      }
     }
 
     let frame = requestAnimationFrame(updateProgress);
@@ -32,36 +35,20 @@ function SplashScreen() {
     };
   }, []);
 
-  // 2. Screen (JSX)
   // Wait for both the timer and the settings. Guests go straight to Home.
   if (finished && flags) {
     if (flags.authentication === false) return <Navigate to="/home" />;
     return <Navigate to="/signin" />;
   }
 
+  // 2. Screen (JSX)
   return (
     <div style={styles.container}>
       <div style={styles.circle1} />
       <div style={styles.circle2} />
 
       <div style={styles.content}>
-        <div style={styles.logoContainer}>
-          <div style={styles.logoOuter}>
-            <div style={styles.logoInner}>
-              <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                <line x1="3" y1="9" x2="21" y2="9"></line>
-                <line x1="9" y1="21" x2="9" y2="9"></line>
-              </svg>
-            </div>
-            <div style={styles.soccerBadge}>
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={AppColors.white} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <path d="M12 2a10 10 0 0 0 0 20"></path>
-              </svg>
-            </div>
-          </div>
-        </div>
+        <FootyLogo />
 
         <div style={styles.textContainer}>
           <h1 style={styles.title}>
@@ -85,6 +72,29 @@ function SplashScreen() {
       <div style={styles.footer}>
         <p style={styles.poweredBy}>POWERED BY ADVANCED DATA</p>
         <div style={styles.footerLine} />
+      </div>
+    </div>
+  );
+}
+
+// Sign In and Sign Up use the same logo with their own sizes.
+export function FootyLogo({ sizes = styles }) {
+  return (
+    <div style={sizes.logoContainer}>
+      <div style={sizes.logoOuter}>
+        <div style={sizes.logoInner}>
+          <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke={AppColors.primary} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+            <line x1="3" y1="9" x2="21" y2="9"></line>
+            <line x1="9" y1="21" x2="9" y2="9"></line>
+          </svg>
+        </div>
+        <div style={sizes.soccerBadge}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={AppColors.white} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="M12 2a10 10 0 0 0 0 20"></path>
+          </svg>
+        </div>
       </div>
     </div>
   );

@@ -604,20 +604,33 @@ def _completed_matches(batch_id):
         state = _load(batch_id)
         if state['status'] != 'completed' or not batch_ready(state['chunks']):
             raise HTTPException(409, 'Wait for all included chunks to finish.')
-        rows = ordered_chunks(state['chunks'])
+        # Use the same clip order as the saved reel for both the page and its text.
+        chunks = ordered_chunks(state['chunks'])
         if state.get('order'):
-            # Follow the saved reel order even if a clock was later corrected.
-            by_id = {row['chunk_id']: row for row in rows}
-            saved_order = [key for key in state['order'] if key in by_id]
-            if len(saved_order) != len(by_id) or len(set(saved_order)) != len(by_id):
+            by_id = {}
+            for chunk in chunks:
+                by_id[chunk['chunk_id']] = chunk
+
+            # Skip excluded clips. Every included clip must appear exactly once.
+            ordered = {}
+            for chunk_id in state['order']:
+                if chunk_id not in by_id:
+                    continue
+                if chunk_id in ordered:
+                    raise HTTPException(409, 'The saved playback order is incomplete.')
+                ordered[chunk_id] = by_id[chunk_id]
+            if len(ordered) != len(by_id):
                 raise HTTPException(409, 'The saved playback order is incomplete.')
-            rows = [by_id[key] for key in saved_order]
+            chunks = ordered.values()
+
+        # Each clip points to one SQL match. Read its details after releasing the lock.
         match_ids = []
-        for row in rows:
-            result = row.get('result') or {}
-            if result.get('match_id') is None:
+        for chunk in chunks:
+            result = chunk.get('result') or {}
+            match_id = result.get('match_id')
+            if match_id is None:
                 raise HTTPException(409, 'A chunk has no saved match results.')
-            match_ids.append(result['match_id'])
+            match_ids.append(match_id)
         metadata = _history_item(state)
         reel_url = state.get('reel_url')
     matches = []
@@ -651,8 +664,9 @@ def combined_match(batch_id: str):
     occurrences = []
     for match in matches:
         for team in match['teams']:
-            if team['teamId'] not in teams:
-                teams[team['teamId']] = team
+            team_id = team['teamId']
+            if team_id not in teams:
+                teams[team_id] = team
 
         # A team can have a different play ID in each chunk. Use the first
         # one throughout the combined response so events link to the right team.
@@ -665,15 +679,18 @@ def combined_match(batch_id: str):
             play_ids[play['playId']] = plays[team_id]['playId']
 
         for player in match['players']:
-            if player['playerId'] not in players:
-                players[player['playerId']] = player
+            player_id = player['playerId']
+            if player_id not in players:
+                players[player_id] = player
 
+        # Keep the original match ID so passes from two clips cannot be linked.
         ordered = sorted(match['events'], key=_event_order)
         for event in ordered:
             item = dict(event)
             item['sourceMatchId'] = match['match']['matchId']
-            if event.get('eventType') in reel_urls:
-                item['typeReelUrl'] = reel_urls[event['eventType']]
+            event_type = event.get('eventType')
+            if event_type in reel_urls:
+                item['typeReelUrl'] = reel_urls[event_type]
             events.append(item)
         for row in match['occurBy']:
             occurrence = dict(row)

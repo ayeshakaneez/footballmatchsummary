@@ -240,7 +240,10 @@ class LoadFeaturesTests(unittest.TestCase):
             self.assertEqual(config.output_events, ("goal", "foul"))
         flags = dict(DEFAULTS, separate_goal_foul_reels=True, highlight_clips=False)
         self.assertFalse(PipelineConfig.short_clip(features=flags).separate_goal_foul_reels)
-        self.assertFalse(DEFAULTS["separate_goal_foul_reels"])
+        # This Desktop installation defaults to separate reels when the setting is missing.
+        self.assertTrue(DEFAULTS["separate_goal_foul_reels"])
+        fallback = load_features(_write("highlight_clips: yes\n"), log=False)
+        self.assertTrue(PipelineConfig.short_clip(features=fallback).separate_goal_foul_reels)
 
     def test_a_bad_value_falls_back_to_the_default_and_warns(self):
         path = _write("detect_cards:\n  enabled: maybe\nfoo:\n  enabled: yes\n")

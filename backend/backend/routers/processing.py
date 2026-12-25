@@ -104,23 +104,8 @@ async def submit_file(
     if suffix not in {".mp4", ".mov", ".avi", ".mkv"}:
         raise HTTPException(status_code=415, detail="Unsupported video format.")
 
+    # Save 1 MB at a time so a large video does not fill memory.
     temporary_path = UPLOAD_DIR / f"{uuid4()}{suffix}"
-    await _save_upload(video, temporary_path)
-
-    # Keep form values on the job until _persist_match saves the match.
-    job_id = _create_job(temporary_path, user_id)
-    _set_job(
-        job_id,
-        status="queued",
-        stage="Queued for team detection",
-        fixture_id=fixture_id,
-    )
-    job_queue.submit(_detect_team_candidates, job_id)
-    return {"job_id": job_id, "status": "queued"}
-
-
-async def _save_upload(video, temporary_path):
-    """Write 1 MB at a time. A failed upload must not leave a partial file."""
     size = 0
     try:
         with temporary_path.open("wb") as destination:
@@ -137,6 +122,17 @@ async def _save_upload(video, temporary_path):
         raise
     finally:
         await video.close()
+
+    # Keep form values on the job until _persist_match saves the match.
+    job_id = _create_job(temporary_path, user_id)
+    _set_job(
+        job_id,
+        status="queued",
+        stage="Queued for team detection",
+        fixture_id=fixture_id,
+    )
+    job_queue.submit(_detect_team_candidates, job_id)
+    return {"job_id": job_id, "status": "queued"}
 
 
 @router.post("/api/processing/submit-url", status_code=202)
@@ -268,29 +264,39 @@ def job_result(job_id: str):
     return {"job_id": job_id, "status": "completed", "result": job["result"]}
 
 
-# Match history and summaries. React calls these routes from src/services/api.js.
+# History list. Both routes below read the same SQL rows.
 def _saved_match_rows(db, user_id):
-    sql = "SELECT job_id, match_id, match_date, location, user_id, status FROM matches"
+    # AS names the fields for React. Only the server needs the job_id.
+    sql = """
+        SELECT job_id, match_id AS matchId, match_date AS matchDate,
+               location, user_id AS userId, status
+        FROM matches
+    """
     parameters = {}
     if user_id is not None:
         sql += " WHERE user_id = :user_id"
         parameters["user_id"] = user_id
     sql += " ORDER BY match_date DESC"
 
-    query = text(sql).columns(match_date=DateTime())
-    matches = db.execute(query, parameters)
+    query = text(sql).columns(matchDate=DateTime())
+    result = db.execute(query, parameters)
     history = []
-    for match in matches:
-        card = {
-            "matchId": match.match_id,
-            "matchDate": match.match_date,
-            "location": match.location,
-            "userId": match.user_id,
-            "status": match.status,
-        }
-        # The batch code uses job_id to group clips from the same upload.
-        history.append((match.job_id, card))
+    for row in result.mappings():
+        card = dict(row)
+        job_id = card.pop("job_id")
+        history.append((job_id, card))
     return history
+
+
+@router.get("/api/history")
+def match_history(user_id: int | None = None, db: Session = Depends(get_db)):
+    """Home and Match History show one card for all clips from the same upload."""
+    from . import batches
+
+    # Prevent deletion between reading the videos and grouping them by job ID.
+    with batches.LOCK:
+        saved_rows = _saved_match_rows(db, user_id)
+        return batches.grouped_history(saved_rows, user_id)
 
 
 @router.get("/api/matches")
@@ -300,56 +306,6 @@ def get_matches(user_id: int | None = None, db: Session = Depends(get_db)):
     for job_id, card in _saved_match_rows(db, user_id):
         cards.append(card)
     return cards
-
-
-@router.get("/api/history")
-def match_history(user_id: int | None = None, db: Session = Depends(get_db)):
-    """One entry per match on Home and History, including multi-video matches."""
-    from . import batches
-
-    # Read the SQL rows and their batch groups together, even during a deletion.
-    with batches.LOCK:
-        saved_rows = _saved_match_rows(db, user_id)
-        return batches.grouped_history(saved_rows, user_id)
-
-
-@router.get("/api/matches/{match_id}/written-summary")
-def read_match_summary(match_id: int, team: str | None = None):
-    flags = load_features(log=False)
-    if not flags["save_written_summary"]:
-        return {"summary": None}
-    team = written_summary.selected_team(team, flags)
-    with SessionLocal() as db:
-        saved = written_summary.find_saved_summary(db, team, match_id=match_id)
-        if not saved:
-            return {"summary": None}
-        return {"summary": saved.summary_text}
-
-
-@router.post("/api/matches/{match_id}/written-summary")
-def write_match_summary(match_id: int, team: str | None = None):
-    # Release the database connection before waiting for local text generation.
-    with SessionLocal() as db:
-        saved_match = get_match_summary(match_id, db)
-
-    flags = load_features(log=False)
-    team = written_summary.selected_team(team, flags, [saved_match])
-    if team:
-        saved_match = written_summary.for_team(saved_match, team)
-
-    paragraph = written_summary.generate_summary(saved_match)
-    if flags["save_written_summary"]:
-        with SessionLocal.begin() as db:
-            written_summary.save_summary(db, paragraph, team, match_id=match_id)
-    return {"match_id": match_id, "model": written_summary.MODEL, "summary": paragraph}
-
-
-def _rows_as_list(result):
-    """Convert each SQL row to a dictionary using its column names."""
-    rows = []
-    for row in result.mappings():
-        rows.append(dict(row))
-    return rows
 
 
 @router.get("/api/matches/{match_id}")
@@ -366,7 +322,7 @@ def get_match_summary(match_id: int, db: Session = Depends(get_db)):
     if match is None:
         raise HTTPException(status_code=404, detail="Match not found.")
 
-    # AS gives each column the name the React screen expects.
+    # Scores and teams. The frontend pairs each score with its teamId.
     plays_query = text("""
         SELECT play_id AS playId, team_id AS teamId, match_id AS matchId, score
         FROM plays
@@ -374,7 +330,10 @@ def get_match_summary(match_id: int, db: Session = Depends(get_db)):
         ORDER BY play_id
     """)
     result = db.execute(plays_query, parameters)
-    plays = _rows_as_list(result)
+    # mappings() gives each row column names. dict(row) makes a normal Python dictionary.
+    plays = []
+    for row in result.mappings():
+        plays.append(dict(row))
 
     teams_query = text("""
         SELECT team_id AS teamId, team_name AS teamName, primary_color AS primaryColor
@@ -383,7 +342,9 @@ def get_match_summary(match_id: int, db: Session = Depends(get_db)):
         ORDER BY team_id
     """)
     result = db.execute(teams_query, parameters)
-    teams = _rows_as_list(result)
+    teams = []
+    for row in result.mappings():
+        teams.append(dict(row))
 
     # Each occurrence connects a player to an event. A foul can have two players.
     occurrences_query = text("""
@@ -403,13 +364,15 @@ def get_match_summary(match_id: int, db: Session = Depends(get_db)):
         ORDER BY o.occurrence_id
     """)
     result = db.execute(occurrences_query, parameters)
-    occurrences = _rows_as_list(result)
-
-    # Look up players by event ID. Keep the fouler separate from the victim.
+    occurrences = []
     first_player = {}
     fouler = {}
     match_shirts = {}
-    for row in occurrences:
+    for occurrence in result.mappings():
+        row = dict(occurrence)
+        occurrences.append(row)
+
+        # A foul can list the victim before the fouler.
         event_id = row["eventId"]
         if event_id not in first_player:
             first_player[event_id] = row
@@ -438,11 +401,13 @@ def get_match_summary(match_id: int, db: Session = Depends(get_db)):
         ORDER BY player_id
     """)
     result = db.execute(players_query, parameters)
-    players = _rows_as_list(result)
-    for player in players:
+    players = []
+    for row in result.mappings():
+        player = dict(row)
         number = match_shirts.get(player["playerId"])
         if number is not None:
             player["jerseyNo"] = number
+        players.append(player)
 
     show_event_reels = separate_reels_enabled()
     event_reels = {}
@@ -503,6 +468,38 @@ def get_match_summary(match_id: int, db: Session = Depends(get_db)):
         "occurBy": occurrences,
         "players": players,
     }
+
+
+# Written summaries use the same details as the match screen.
+@router.get("/api/matches/{match_id}/written-summary")
+def read_match_summary(match_id: int, team: str | None = None):
+    flags = load_features(log=False)
+    if not flags["save_written_summary"]:
+        return {"summary": None}
+    team = written_summary.selected_team(team, flags)
+    with SessionLocal() as db:
+        saved = written_summary.find_saved_summary(db, team, match_id=match_id)
+        if not saved:
+            return {"summary": None}
+        return {"summary": saved.summary_text}
+
+
+@router.post("/api/matches/{match_id}/written-summary")
+def write_match_summary(match_id: int, team: str | None = None):
+    # Release the database connection before waiting for local text generation.
+    with SessionLocal() as db:
+        saved_match = get_match_summary(match_id, db)
+
+    flags = load_features(log=False)
+    team = written_summary.selected_team(team, flags, [saved_match])
+    if team:
+        saved_match = written_summary.for_team(saved_match, team)
+
+    paragraph = written_summary.generate_summary(saved_match)
+    if flags["save_written_summary"]:
+        with SessionLocal.begin() as db:
+            written_summary.save_summary(db, paragraph, team, match_id=match_id)
+    return {"match_id": match_id, "model": written_summary.MODEL, "summary": paragraph}
 
 
 # Saved video files

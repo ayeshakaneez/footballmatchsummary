@@ -94,65 +94,48 @@ def delete_match(match_id: int, db: Session = Depends(get_db)):
 @router.delete("/api/batches/{batch_id}", status_code=204)
 def delete_batch(batch_id: str, db: Session = Depends(get_db)):
     with batches.LOCK:
+        # 1. Read the saved card and check that all included clips finished.
         state = batches._load(batch_id)
-        check_batch(state)
-        job_ids, marker = delete_batch_results(db, batch_id, state["chunks"])
-        clear_batch(batch_id, job_ids, marker)
+        if state["status"] != "completed" or not batches.batch_ready(state["chunks"]):
+            raise HTTPException(409, "Wait for all included clips to finish.")
 
+        folder = batches._folder(batch_id)
+        saved = folder / "state.json"
+        marker = folder / "state.deleted"
+        moved = False
+        job_ids = []
 
-def check_batch(state):
-    if state["status"] != "completed" or not batches.batch_ready(state["chunks"]):
-        raise HTTPException(409, "Wait for all included clips to finish.")
+        # 2. Delete the clips and their shared summary in one SQL transaction.
+        try:
+            with db.begin():
+                for chunk in state["chunks"]:
+                    if chunk.get("excluded"):
+                        continue
+                    result = chunk.get("result") or {}
+                    match_id = result.get("match_id")
+                    if not match_id:
+                        raise HTTPException(409, "A clip is missing its saved match ID.")
 
+                    job_id = delete_results(db, match_id, batch_id, chunk.get("job_id"))
+                    job_ids.append(job_id)
 
-def delete_batch_results(db, batch_id, chunks):
-    folder = batches._folder(batch_id)
-    saved = folder / "state.json"
-    marker = folder / "state.deleted"
-    moved = False
+                query = text("DELETE FROM match_summaries WHERE batch_id = :batch_id")
+                db.execute(query, {"batch_id": batch_id})
+                clear_card_favorites(db, "batch:" + batch_id)
+                saved.rename(marker)
+                moved = True
+        except Exception:
+            # SQL rolls back automatically. Restore the file if it was renamed.
+            if moved:
+                marker.rename(saved)
+            raise
 
-    try:
-        # All clips commit together if the block finishes without errors.
-        with db.begin():
-            job_ids = delete_clip_results(db, batch_id, chunks)
-            query = text("DELETE FROM match_summaries WHERE batch_id = :batch_id")
-            db.execute(query, {"batch_id": batch_id})
-            clear_card_favorites(db, "batch:" + batch_id)
-            saved.rename(marker)
-            moved = True
-    except Exception:
-        # SQL rolls back automatically. Restore the file if it was renamed.
-        if moved:
-            marker.rename(saved)
-        raise
-
-    return job_ids, marker
-
-
-def delete_clip_results(db, batch_id, chunks):
-    job_ids = []
-    for chunk in chunks:
-        if chunk.get("excluded"):
-            continue
-
-        result = chunk.get("result") or {}
-        match_id = result.get("match_id")
-        if not match_id:
-            raise HTTPException(409, "A clip is missing its saved match ID.")
-
-        job_id = delete_results(db, match_id, batch_id, chunk.get("job_id"))
-        job_ids.append(job_id)
-
-    return job_ids
-
-
-def clear_batch(batch_id, job_ids, marker):
-    # Only clear memory after SQL has committed successfully.
-    batches.STATES.pop(batch_id, None)
-    forget_jobs(job_ids)
-    try:
-        # An empty marker keeps older duplicate cards hidden.
-        marker.write_bytes(b"")
-    except OSError:
-        # Startup finishes clearing the marker after an interrupted deletion.
-        pass
+        # 3. Clear memory only after SQL commits. Keep the videos on disk.
+        batches.STATES.pop(batch_id, None)
+        forget_jobs(job_ids)
+        try:
+            # An empty marker keeps older duplicate cards hidden.
+            marker.write_bytes(b"")
+        except OSError:
+            # Startup finishes clearing the marker after an interrupted deletion.
+            pass

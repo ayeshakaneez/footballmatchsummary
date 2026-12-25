@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { addFavorite, fetchFavorites, removeFavorite } from './api.js';
 
-// Pick one SQL switch. If it is off, favorite_matches controls browser storage.
+// Guest and signed-in accounts each have their own database switch.
 export function databaseFavoritesEnabled(flags) {
-  if (flags.authentication === false) return flags.guest_favorites_backend === true;
+  if (flags.authentication === false) {
+    return flags.guest_favorites_backend === true;
+  }
   return flags.favorite_matches_backend === true;
 }
 
@@ -12,7 +14,7 @@ export default function useFavorites(flags) {
   const saveInDatabase = databaseFavoritesEnabled(flags);
   const saveInBrowser = flags.favorite_matches && !saveInDatabase;
 
-  // React calls both hooks every time. Only the enabled one reads or saves IDs.
+  // Keep browser and database storage separate. Only one of these is enabled.
   const database = useDatabaseFavorites(saveInDatabase, guest);
   const browser = useBrowserFavorites(saveInBrowser);
   if (saveInDatabase) return database;
@@ -27,7 +29,7 @@ export function favoriteId(match) {
   return 'match:' + id;
 }
 
-// 1. Browser Favorites. These IDs stay in localStorage on this computer.
+// #region Browser Favorites. These IDs stay in localStorage on this computer.
 function useBrowserFavorites(enabled) {
   const [ids, setIds] = useState([]);
 
@@ -48,8 +50,7 @@ function useBrowserFavorites(enabled) {
 
   function setFavorite(match, selected) {
     try {
-      const updated = saveFavorite(match, selected);
-      setIds(updated);
+      setIds(saveFavorite(match, selected));
     } catch {
       window.alert('Could not save Favorites. Check that browser storage is enabled.');
     }
@@ -73,7 +74,8 @@ export function readFavorites() {
   try {
     const text = localStorage.getItem(accountKey());
     const saved = JSON.parse(text || '[]');
-    return Array.isArray(saved) ? saved : [];
+    if (Array.isArray(saved)) return saved;
+    return [];
   } catch {
     return [];
   }
@@ -84,13 +86,15 @@ export function saveFavorite(match, selected) {
   if (!id) throw new Error('Missing match ID.');
 
   // Remove the old entry first so the same match can only appear once.
-  const favorites = readFavorites().filter(item => item !== id);
+  const favorites = readFavorites().filter(savedId => savedId !== id);
   if (selected) favorites.push(id);
   localStorage.setItem(accountKey(), JSON.stringify(favorites));
   return favorites;
 }
 
-// 2. SQL Favorites. The server uses the shared guest ID or checks a login token.
+// #endregion
+
+// #region SQL Favorites. The server uses the shared guest ID or checks a login token.
 function loginToken() {
   try {
     const user = JSON.parse(localStorage.getItem('user'));
@@ -105,7 +109,8 @@ function useDatabaseFavorites(enabled, guest) {
   const [status, setStatus] = useState('loading');
   const [saving, setSaving] = useState(false);
   const [accountToken, setAccountToken] = useState(loginToken);
-  const token = guest ? null : accountToken;
+  let token = accountToken;
+  if (guest) token = null;
 
   // A different tab may sign out or switch accounts.
   useEffect(() => {
@@ -126,6 +131,7 @@ function useDatabaseFavorites(enabled, guest) {
         setStatus('signin');
         return;
       }
+
       setStatus('loading');
       try {
         const saved = await fetchFavorites(token, controller.signal);
@@ -147,22 +153,22 @@ function useDatabaseFavorites(enabled, guest) {
     return status === 'ready' && ids.includes(favoriteId(match));
   }
 
-  // Ignore a late reply if another account signed in during the request.
-  function accountChanged() {
-    return !guest && token !== loginToken();
-  }
-
   async function setFavorite(match, selected) {
     const id = favoriteId(match);
     setSaving(true);
     try {
       let updated;
-      if (selected) updated = await addFavorite(id, token);
-      else updated = await removeFavorite(id, token);
-      if (accountChanged()) return;
+      if (selected) {
+        updated = await addFavorite(id, token);
+      } else {
+        updated = await removeFavorite(id, token);
+      }
+
+      // A different tab may have changed the account during the request.
+      if (!guest && token !== loginToken()) return;
       setIds(updated);
     } catch (error) {
-      if (accountChanged()) return;
+      if (!guest && token !== loginToken()) return;
       if (!guest && error.status === 401) setStatus('signin');
       window.alert('Could not update Favorites. ' + error.message);
     } finally {
@@ -178,3 +184,4 @@ function useDatabaseFavorites(enabled, guest) {
 
   return { enabled, status, saving, isFavorite, setFavorite, forgetDeleted };
 }
+// #endregion

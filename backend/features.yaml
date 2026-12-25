@@ -362,7 +362,7 @@ favorite_matches_backend:
 
 # Set to true for separate Goal highlights and Foul highlights on Match Summary.
 separate_goal_foul_reels:
-  enabled: false
+  enabled: true
   app_rebuild_needed: no
   what_it_does: Creates separate goal and foul videos alongside the full reel. Requires highlight_clips.
   accuracy: Uses the events already detected in each clip.

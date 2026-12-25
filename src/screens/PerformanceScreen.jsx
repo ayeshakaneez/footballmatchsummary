@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { fetchAllMatches, fetchPlayerTeams } from '../services/api';
 import { getHistoryRecords, sameNameRecord, searchName, teamsForPlayer } from '../services/performance';
+import PerformanceChart from '../components/PerformanceChart';
 
 function PerformanceScreen() {
   // 1. Logic
@@ -21,27 +22,28 @@ function PerformanceScreen() {
   useEffect(() => {
     if (!enabled) return;
 
-    // A failed roster request still leaves saved performance available.
-    async function loadRoster() {
-      try {
-        const teams = await fetchPlayerTeams();
-        setRoster(teams);
-      } catch {
-        setRosterError(true);
-      }
-    }
-
     async function loadRecords() {
       try {
         const matches = await fetchAllMatches();
         const totals = getHistoryRecords(matches, includeAssisters, splitByTeam, matchByName);
         setRecords(totals);
-        if (matchByName) await loadRoster();
-        setStatus('ready');
       } catch {
         setStatus('error');
+        return;
       }
+
+      // Only full-name matching needs roster teams with no recorded events.
+      if (matchByName) {
+        try {
+          const teams = await fetchPlayerTeams();
+          setRoster(teams);
+        } catch {
+          setRosterError(true);
+        }
+      }
+      setStatus('ready');
     }
+
     loadRecords();
   }, [enabled, includeAssisters, splitByTeam, matchByName]);
 
@@ -51,29 +53,30 @@ function PerformanceScreen() {
   else if (status === 'loading') message = 'Loading performance…';
   else if (status === 'error') message = 'Could not load saved matches. Refresh the page to try again.';
 
-  // Start on Teams unless only Players is enabled or the user clicked Players.
-  let type = 'team';
-  let list = records.teams;
-  let showChart = flags.team_performance_chart;
-  let showListInitially = flags.show_teams_initially;
-  let showChartInitially = flags.show_team_chart_initially;
-
+  // Teams open first. Use ?player for the player tab or ?team=&id=42 for team 42.
   const playersRequested = params.has('player') || !flags.team_performance;
-  if (flags.player_performance && playersRequested) {
-    type = 'player';
-    list = records.players;
-    showChart = flags.player_performance_chart;
-    showListInitially = flags.show_players_initially;
-    showChartInitially = flags.show_player_chart_initially;
-  }
-
-  const showPlayers = type === 'player';
-  const allLabel = 'All ' + type + 's';
+  const showPlayers = Boolean(flags.player_performance && playersRequested);
   const showSearch = flags.performance_search;
   const showAssists = showPlayers && includeAssisters;
-  const showList = showListInitially || params.has('all');
 
-  // The URL stores the search and ID so Back can reopen /performance?player=Alex&id=9.
+  // Edit the team and player display settings together here.
+  let heading = 'Team';
+  let list = records.teams;
+  let showChart = flags.team_performance_chart;
+  let showChartInitially = flags.show_team_chart_initially;
+  let showList = flags.show_teams_initially;
+  if (showPlayers) {
+    heading = 'Player';
+    list = records.players;
+    showChart = flags.player_performance_chart;
+    showChartInitially = flags.show_player_chart_initially;
+    showList = flags.show_players_initially;
+  }
+  if (params.has('all')) showList = true;
+
+  // Search by name, then use the ID to distinguish people with the same name.
+  const type = heading.toLowerCase();
+  const allLabel = 'All ' + type + 's';
   const searchLabel = 'Search by ' + type + ' name';
   let search = '';
   if (showSearch) search = params.get(type) || '';
@@ -92,6 +95,8 @@ function PerformanceScreen() {
   const showTable = choosingName && showList;
   const waitingForName = choosingName && !showList;
   let options = list;
+  let firstOption = 'Select a ' + type;
+  if (showList) firstOption = allLabel;
   if (!showList && !selected) options = results;
   let prompt = 'Search for a ' + type + ' or choose one from the dropdown.';
   if (query) prompt = 'Choose a matching ' + type + ' from the dropdown.';
@@ -107,14 +112,18 @@ function PerformanceScreen() {
 
   function chooseRecord(id) {
     const item = list.find(row => String(row.key) === id);
-    if (!item) return changeSearch('');
-    const name = showSearch ? item.name : '';
+    if (!item) {
+      changeSearch('');
+      return;
+    }
+    let name = '';
+    if (showSearch) name = item.name;
     setParams({ [type]: name, id });
   }
 
   // Show all of the selected player's matches unless a specific team is chosen.
   const showTeamFilter = showPlayers && splitByTeam && Boolean(selected);
-  let allTeams = selected;
+  let record = selected;
   let playerTeams = [];
   let combined = null;
   if (showTeamFilter && matchByName) {
@@ -123,13 +132,14 @@ function PerformanceScreen() {
   } else if (showTeamFilter) {
     // Manual mode combines names only when the user checks the box.
     combined = sameNameRecord(selected, records.players);
-    if (combined && params.has('samePlayer')) allTeams = combined;
-    playerTeams = allTeams.byTeam || [];
+    if (combined && params.has('samePlayer')) record = combined;
+    playerTeams = record.byTeam || [];
   }
   const selectedTeamId = params.get('playerTeam');
   const teamRecord = playerTeams.find(team => String(team.key) === selectedTeamId);
-  const displayedRecord = teamRecord || allTeams;
+  if (teamRecord) record = teamRecord;
   const noRecord = teamRecord?.matches.length === 0;
+  const showDetails = record && !noRecord;
 
   function linkRosters(checked) {
     const next = new URLSearchParams(params);
@@ -146,13 +156,39 @@ function PerformanceScreen() {
     setParams(next, { replace: true });
   }
 
+  // One row of the selected person's or team's history. A batch has one summary URL.
+  function renderMatchRow(match) {
+    let page = '/summary';
+    let state = { matchId: match.matchId };
+    if (match.batchId) {
+      page = '/summary/batch/' + match.batchId;
+      state = undefined;
+    }
+    let shirt = '—';
+    if (match.number != null) shirt = '#' + match.number;
+
+    return (
+      <tr key={match.batchId || match.matchId}>
+        <th scope="row">
+          <Link to={page} state={state}>{match.title}</Link>
+          <small>{new Date(match.date).toLocaleString()}</small>
+        </th>
+        {showPlayers && <td>{shirt}</td>}
+        <td className="goals">{match.goals}</td>
+        <td>{match.fouls}</td>
+        {showAssists && <td>{match.assists}</td>}
+      </tr>
+    );
+  }
+
   // 2. Screen (JSX)
   return (
     <main className="performance">
       <style>{performanceCss}</style>
       <Link className="performance-back" to="/predictions">‹ Match History</Link>
       <h1>Performance</h1>
-      {message ? <p className="performance-message" role="status">{message}</p> : (
+      {message && <p className="performance-message" role="status">{message}</p>}
+      {!message && (
         <section className="performance-sheet">
           <div className="sheet-switch" role="group" aria-label="Performance sheets">
             {flags.team_performance && (
@@ -175,7 +211,7 @@ function PerformanceScreen() {
               </div>
               <select aria-label={'Select a ' + type} value={selected?.key ?? ''}
                 onChange={event => chooseRecord(event.target.value)}>
-                <option value="">{showList ? allLabel : 'Select a ' + type}</option>
+                <option value="">{firstOption}</option>
                 {options.map(item => (
                   <option key={item.key} value={item.key}>
                     {item.name}{item.team && ' · ' + item.team}
@@ -222,184 +258,82 @@ function PerformanceScreen() {
             <p className="record-note" role="alert">Could not load the roster. Only teams with saved events are available.</p>
           )}
           {noRecord && <p className="performance-message" role="status">No record found</p>}
-          {selected && !noRecord && (
-            <RecordDetails record={displayedRecord} showPlayers={showPlayers} showAssists={showAssists} showChart={showChart} />
+          {/* Selected player or team. Each row opens that match's summary. */}
+          {showDetails && (
+            <div className="record-detail">
+              <header className="record-heading">
+                <div>
+                  <h2>{record.name}</h2>
+                  {record.team && <p>{record.team}</p>}
+                </div>
+                <dl className="record-totals">
+                  <div><dt>Saved matches</dt><dd>{record.matches.length}</dd></div>
+                  <div><dt>Goals</dt><dd>{record.goals}</dd></div>
+                  <div><dt>Fouls committed</dt><dd>{record.fouls}</dd></div>
+                  {showAssists && <div><dt>Assists</dt><dd>{record.assists}</dd></div>}
+                </dl>
+              </header>
+              <div className="performance-table">
+                {showChart && <PerformanceChart key={record.key} data={record.matches} />}
+                <table aria-label={record.name + ' match history'}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Match</th>
+                      {showPlayers && <th scope="col">Shirt</th>}
+                      <th scope="col">Goals</th>
+                      <th scope="col">Fouls committed</th>
+                      {showAssists && <th scope="col">Assists</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {record.matches.map(renderMatchRow)}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           )}
+
+          {/* All results. Click a name to see that player's or team's matches. */}
           {showTable && (
-            <RecordList results={results} type={type} chooseRecord={chooseRecord}
-              showChart={showChart && showChartInitially} showAssists={showAssists} />
+            <div className="performance-table">
+              {showChart && showChartInitially && (
+                <PerformanceChart key={type} data={results} compare={heading} />
+              )}
+              <table aria-label={heading + ' records'}>
+                <thead>
+                  <tr>
+                    <th scope="col">{heading}</th>
+                    <th scope="col">Saved matches</th>
+                    <th scope="col">Goals</th>
+                    <th scope="col">Fouls committed</th>
+                    {showAssists && <th scope="col">Assists</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {results.map(item => (
+                    <tr key={item.key}>
+                      <th scope="row">
+                        <button className="record-name" onClick={() => chooseRecord(String(item.key))}>
+                          {item.name}
+                          {item.team && <small>{item.team}</small>}
+                        </button>
+                      </th>
+                      <td>{item.matches.length}</td>
+                      <td className="goals">{item.goals}</td>
+                      <td>{item.fouls}</td>
+                      {showAssists && <td>{item.assists}</td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-          {(selected || showTable) && !noRecord && (
+          {(showDetails || showTable) && (
             <p className="record-note">Totals use saved footage. Each History entry counts once, including repeat uploads.</p>
           )}
         </section>
       )}
     </main>
-  );
-}
-
-// Edit here for the comparison table. Each row opens one player or team.
-function RecordList({ results, type, chooseRecord, showChart, showAssists }) {
-  const heading = type === 'player' ? 'Player' : 'Team';
-
-  return (
-    <div className="performance-table">
-      {showChart && <PerformanceChart key={type} rows={results} type={type} />}
-      <table aria-label={heading + ' records'}>
-        <thead>
-          <tr>
-            <th scope="col">{heading}</th>
-            <th scope="col">Saved matches</th>
-            <th scope="col">Goals</th>
-            <th scope="col">Fouls committed</th>
-            {showAssists && <th scope="col">Assists</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {results.map(item => (
-            <tr key={item.key}>
-              <th scope="row">
-                <button className="record-name" onClick={() => chooseRecord(String(item.key))}>
-                  {item.name}
-                  {item.team && <small>{item.team}</small>}
-                </button>
-              </th>
-              <td>{item.matches.length}</td>
-              <td className="goals">{item.goals}</td>
-              <td>{item.fouls}</td>
-              {showAssists && <td>{item.assists}</td>}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-// Edit here for the selected player or team. Each row opens one match.
-function RecordDetails({ record, showPlayers, showAssists, showChart }) {
-  function matchLink(match) {
-    if (match.batchId) {
-      return <Link to={'/summary/batch/' + match.batchId}>{match.title}</Link>;
-    }
-    return <Link to="/summary" state={{ matchId: match.matchId }}>{match.title}</Link>;
-  }
-
-  return (
-    <div className="record-detail">
-      <header className="record-heading">
-        <div>
-          <h2>{record.name}</h2>
-          {record.team && <p>{record.team}</p>}
-        </div>
-        <dl className="record-totals">
-          <div><dt>Saved matches</dt><dd>{record.matches.length}</dd></div>
-          <div><dt>Goals</dt><dd>{record.goals}</dd></div>
-          <div><dt>Fouls committed</dt><dd>{record.fouls}</dd></div>
-          {showAssists && <div><dt>Assists</dt><dd>{record.assists}</dd></div>}
-        </dl>
-      </header>
-      <div className="performance-table">
-        {showChart && <PerformanceChart key={record.key} rows={record.matches} type="match" />}
-        <table aria-label={record.name + ' match history'}>
-          <thead>
-            <tr>
-              <th scope="col">Match</th>
-              {showPlayers && <th scope="col">Shirt</th>}
-              <th scope="col">Goals</th>
-              <th scope="col">Fouls committed</th>
-              {showAssists && <th scope="col">Assists</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {record.matches.map(match => (
-              <tr key={match.batchId || match.matchId}>
-                <th scope="row">
-                  {matchLink(match)}
-                  <small>{new Date(match.date).toLocaleString()}</small>
-                </th>
-                {showPlayers && <td>{match.number == null ? '—' : '#' + match.number}</td>}
-                <td className="goals">{match.goals}</td>
-                <td>{match.fouls}</td>
-                {showAssists && <td>{match.assists}</td>}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-// A comparison uses players or teams. A single record shows the same bars by match.
-function PerformanceChart({ rows, type }) {
-  // Edit here to change how many rows appear before clicking Show all.
-  const rowLimit = 5;
-  const [showAll, setShowAll] = useState(false);
-  if (rows.length === 0) return null;
-
-  // Show the most recorded goals and fouls first. Leave the table in its original order.
-  const items = [...rows];
-  if (type !== 'match') {
-    items.sort((first, second) => {
-      const firstTotal = first.goals + first.fouls;
-      const secondTotal = second.goals + second.fouls;
-      return secondTotal - firstTotal;
-    });
-  }
-  const visible = showAll ? items : items.slice(0, rowLimit);
-
-  // Use one scale for both colours. Start at 1 so zero counts are safe.
-  let maximum = 1;
-  for (const item of items) {
-    maximum = Math.max(maximum, item.goals, item.fouls);
-  }
-
-  const titles = { team: 'Team comparison', player: 'Player comparison', match: 'Match breakdown' };
-  const buttonLabel = showAll ? 'Show fewer' : 'Show all (' + items.length + ')';
-
-  return (
-    <section className="performance-chart" aria-label="Goals and fouls chart">
-      <header>
-        <h2>{titles[type]}</h2>
-        <div className="chart-legend">
-          <span className="goal-bar">Goals</span>
-          <span className="foul-bar">Fouls</span>
-        </div>
-      </header>
-      {visible.map(item => (
-        <div className="chart-row" key={item.key ?? item.batchId ?? item.matchId}>
-          <div className="chart-label">
-            {item.name || item.title}
-            {item.team && <small>{item.team}</small>}
-            {item.date && <small>{new Date(item.date).toLocaleString()}</small>}
-          </div>
-          <div>
-            <Bar label="Goals" value={item.goals} maximum={maximum} />
-            <Bar label="Fouls" value={item.fouls} maximum={maximum} />
-          </div>
-        </div>
-      ))}
-      {items.length > rowLimit && (
-        <button aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
-          {buttonLabel}
-        </button>
-      )}
-    </section>
-  );
-}
-
-function Bar({ label, value, maximum }) {
-  const width = (value / maximum) * 100;
-  const barClass = label === 'Goals' ? 'goal-bar' : 'foul-bar';
-
-  return (
-    <div className="chart-bar" role="img" aria-label={label + ' ' + value}>
-      <div className="bar-track">
-        <div className={barClass} style={{ width: width + '%' }} />
-      </div>
-      <strong>{value}</strong>
-    </div>
   );
 }
 
@@ -445,10 +379,21 @@ const performanceCss = `
   padding: 12px;
   font: inherit;
   color: var(--text-primary);
-  background: white;
+  background: rgb(255, 255, 255);
   border-radius: 12px;
   border: 1px solid #cedbd1;
+
 }
+.record-controls select,
+.record-controls select::picker(select) {
+  appearance: base-select;
+}
+
+.record-controls select option:hover {
+  background-color: #13ec37;
+  color: black;
+}
+
 .record-search {
   display: flex;
   align-items: center;
@@ -560,61 +505,6 @@ const performanceCss = `
 .record-name:hover, .performance-table a:hover { text-decoration: underline; }
 .record-back { margin: 0 20px 16px; font-weight: 600; }
 
-/* Two bars per name. React calculates each bar's width. */
-.performance-chart {
-  margin: 16px 0 8px;
-  padding: 16px 20px 10px;
-  background: #f6f9f6;
-  border: 1px solid #e2ebe3;
-  border-radius: 14px;
-}
-.performance-chart header, .chart-legend, .chart-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.performance-chart header {
-  justify-content: space-between;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.performance-chart h2 { font-size: 17px; }
-.chart-legend { font-size: 13px; color: #415146; }
-.chart-legend span::before {
-  content: '';
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 6px;
-  border-radius: 3px;
-}
-.chart-row {
-  display: grid;
-  grid-template-columns: 30% 1fr;
-  align-items: center;
-  gap: 16px;
-  padding: 10px 0;
-  border-top: 1px solid #e2ebe3;
-}
-.chart-label { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.chart-label small { margin-top: 2px; }
-.chart-bar { font-size: 13px; font-variant-numeric: tabular-nums; }
-.chart-bar strong { min-width: 2ch; text-align: right; }
-.chart-bar + .chart-bar { margin-top: 3px; }
-.bar-track { flex: 1; background: #e4ece6; border-radius: 5px; }
-.bar-track div { height: 9px; border-radius: 5px; }
-.bar-track .goal-bar, .chart-legend .goal-bar::before { background: #13964c; }
-.bar-track .foul-bar, .chart-legend .foul-bar::before { background: #df821d; }
-.performance-chart button {
-  display: block;
-  margin: 2px auto;
-  padding: 8px 14px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #17612c;
-}
-.performance-chart button:hover { text-decoration: underline; }
-
 @media (max-width: 760px) {
   .record-controls { grid-template-columns: minmax(0, 1fr); }
   .record-heading { flex-direction: column; margin-inline: 10px; padding: 18px 12px; gap: 14px; text-align: center; }
@@ -624,12 +514,6 @@ const performanceCss = `
 }
 
 @media (max-width: 600px) {
-  .performance-chart { padding: 14px 12px 6px; }
-  .performance-chart header { gap: 6px; }
-  .performance-chart h2 { font-size: 15px; }
-  .chart-legend, .chart-bar { font-size: 12px; gap: 8px; }
-  .chart-label { font-size: 12px; }
-  .chart-row { grid-template-columns: 38% 1fr; gap: 10px; }
   .performance { padding-inline: 10px; }
   .record-controls { margin: 10px; }
   .player-team-filter { margin: 10px; }
@@ -648,6 +532,5 @@ const performanceCss = `
 `;
 // #endregion
 
-export { PerformanceChart };
 
 export default PerformanceScreen;

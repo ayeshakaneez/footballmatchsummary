@@ -565,7 +565,7 @@ the YAML value is missing. Check `GET /api/features` for the active settings.
 | `favorite_matches` | Save favorite matches in the browser | yes | - | yes |
 | `favorite_matches_backend` | Save favorite matches in SQL Server | no | - | yes |
 | `guest_favorites_backend` | Shared SQL favorites for guests | no | - | yes |
-| `separate_goal_foul_reels` | Separate goal and foul reels | no | - | no |
+| `separate_goal_foul_reels` | Separate goal and foul reels | yes | - | yes |
 | `commentary_names` | Names from commentary | yes | - | yes |
 | `read_scoreboard` | Score graphic reading | yes | - | yes |
 | `action_spotting` | Action-spotting model | yes | - | yes |

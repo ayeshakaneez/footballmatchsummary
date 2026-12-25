@@ -26,8 +26,8 @@ class Feature:
     label: str
     default: bool
     # Event types ("event" values in the pipeline, events.event_type in the
-    # database) this switch shows in the app. Leave empty when the switch
-    # controls a screen or setting without adding event types.
+    # database) this switch shows in the app. Empty for switches that only
+    # change how the analysis works.
     event_types: Tuple[str, ...] = ()
 
 
@@ -87,7 +87,7 @@ FEATURES: Tuple[Feature, ...] = (
     Feature("favorite_matches", "Save favorite matches in the browser", True),
     Feature("favorite_matches_backend", "Save favorite matches in SQL Server", False),
     Feature("guest_favorites_backend", "Shared SQL favorites for guests", False),
-    Feature("separate_goal_foul_reels", "Separate goal and foul reels", False),
+    Feature("separate_goal_foul_reels", "Separate goal and foul reels", True),
     Feature("commentary_names", "Names from commentary", True),
     Feature("read_scoreboard", "Score graphic reading", True),
     Feature("action_spotting", "Action-spotting model", True),

@@ -1,10 +1,96 @@
 # Footy AI code guide
 
-Start with the button you see on the screen. In VS Code, press **Ctrl+Shift+F**
-and search for its text. Read the function beside `onClick` or `onSubmit`.
-If the button opens a page, find that page in [App.jsx](src/App.jsx).
-If it requests data, look up the function in [api.js](src/services/api.js).
-Search for the API URL in [the Python routers](backend/backend/routers).
+## Start here for your exam
+
+**Use MatchList when you want a list of cards.** It loads the matches and runs the loop for you. To change a button on every card, edit [MatchCard.jsx](src/components/MatchCard.jsx) once.
+
+### Show a list on any screen
+
+In a file under `src/screens`, put this import at the top.
+
+```jsx
+import MatchList from '../components/MatchList';
+```
+
+Inside the screen's `return (...)`, pick **one** of these lines. Putting two lists on the same screen loads the history twice.
+
+| What you want | JSX to use |
+| --- | --- |
+| All match cards | `<MatchList />` |
+| Only the latest five cards | `<MatchList limit={5} />` |
+| The compact cards already on Home | `<MatchList home limit={5} />` |
+| The same Home cards with Show events | `<MatchList home limit={5} showEvents />` |
+| Only favourites | `<MatchList favoritesOnly />` |
+| Full History with its header and stats | `<MatchList page />` |
+
+**Practice task** — Show events on Home. In [HomeScreen.jsx](src/screens/HomeScreen.jsx), find `<MatchList home limit={5} />`. Add `showEvents` before `/>`. The button appears when `show_history_events` is enabled. Remove `showEvents` to go back. The preview still shows up to four events per card.
+
+### Where do matches and match come from?
+
+Imagine the saved list has matches 26 and 25. Follow the data in [MatchList.jsx](src/components/MatchList.jsx).
+
+1. `loadMatches()` calls `fetchAllMatches()` in [api.js](src/services/api.js). It asks for the list and then for each card's details.
+2. `setSavedMatches(data || [])` keeps that list in React. `matches` is the list to display after applying favourites and the optional limit.
+3. `for (const match of matches)` runs twice. First, `match` holds the entire record for 26. Then it holds the record for 25. Each includes the teams, score and events.
+4. In `match={match}`, the word on the left names the input on MatchCard. The value in braces comes from the loop.
+5. Inside the card, `<MatchEvents match={match} />` uses that same record. Clicking **Goals** filters the events already in memory. It makes no extra history request.
+
+**To add a button**, open [MatchCard.jsx](src/components/MatchCard.jsx) and find `Add a button beside Show events`. Inside the `history-links` row, try this.
+
+```jsx
+<button type="button" onClick={() => alert(match.batchId || match.matchId)}>
+  Show ID
+</button>
+```
+
+Clicking on match 25 shows `25`. A combined match shows its batch ID. The row keeps the click from also opening the summary.
+
+### Exam example – open the teams’ records from a match card
+
+In [MatchCard.jsx](src/components/MatchCard.jsx), find the line just below **Show Highlights**.
+
+```jsx
+{/* <PerformanceButton match={match} /> */}
+```
+
+To show the links in History and Favorites, replace that line with this one.
+
+```jsx
+<PerformanceButton match={match} />
+```
+
+1. The loop in [MatchList.jsx](src/components/MatchList.jsx) hands one whole match to each card. That record already includes `match.teams`. This works for a single upload and a group of clips.
+2. If `team_performance` is enabled, the button reads the teams. For Argentina against France the card can show **Argentina performance** and **France performance**. With that flag off, it shows neither link.
+3. Suppose the match ID is 25 and France’s team ID is 42. Clicking France opens `/performance?team=&id=42`. Use the team ID here because the same team can play in many matches. To open match 25 alone, use the card’s existing **View full summary**.
+4. [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx) reads `params.get('id')` and finds the team’s record. The existing search, filters and chart switches still apply.
+
+**On another screen** under `src/screens`, add the import below. Inside the return, use the same button line wherever you already have one match. If your variable is called `matchData`, write `match={matchData}`.
+
+```jsx
+import { PerformanceButton } from '../components/MatchCard';
+```
+
+For a general link that opens the Performance page without choosing a team, use `<PerformanceButton />`. It follows the existing team and player performance switches.
+
+### Reuse a smaller part
+
+These examples use data already available at the indicated spot. From a screen, import a component by name, for example `import Scoreboard from '../components/Scoreboard';`. Inside `src/components`, use `'./Scoreboard'`. Keep the existing feature checks around each component.
+
+| Which part | What to write | Where to find its input |
+| --- | --- | --- |
+| [Score on a card](src/components/MatchCard.jsx) | `<CardScore match={match} />` | One match. Import `{ CardScore }` from the same file as PerformanceButton. Add `home` for the compact version. |
+| [Event filters and clips](src/components/MatchEvents.jsx) | `<MatchEvents match={match} />` | One record in MatchCard |
+| [Who was fouled](src/components/MatchEvents.jsx) | `<FouledPlayer player={details?.fouledPlayer} />` | Import `{ FouledPlayer }` and use the result of `goalOrFoulDetails`. |
+| [Total goals and fouls](src/components/MatchTotals.jsx) | `<MatchTotals matches={matches} />` | The visible list in MatchList. Uncomment the example above the stats bar to practise. |
+| [Teams and score](src/components/Scoreboard.jsx) | `<Scoreboard match={matchData} />` | The loaded match in MatchSummaryScreen |
+| [Highlights and captions](src/components/MatchHighlights.jsx) | `<MatchHighlights match={matchData} team={team} />` | That same match and the selected team |
+| [Written summary](src/components/WrittenSummary.jsx) | `<WrittenSummary match={matchData} batchId={batchId} team={team} />` | Inside the existing `showWrittenSummary` check |
+| [Pass totals and players](src/components/PassDetails.jsx) | `<PassDetails match={matchData} team={team} />` | The match with its saved events and the selected team |
+| [Performance chart](src/components/PerformanceChart.jsx) | `<PerformanceChart data={record.matches} />` | The selected player or team in PerformanceScreen |
+
+`MatchTotals` counts the records you give it. For example, two matches with three goals each give six goals. The visible stats bar uses `statsBar` and counts all visible events, including any saved passes.
+
+For an unknown button, press **Ctrl+Shift+F** in VS Code and search for its text. Read the function beside `onClick` or `onSubmit`. For a page, look in [App.jsx](src/App.jsx). For a request, find its URL in [api.js](src/services/api.js), then search for the path in the [Python routers](backend/backend/routers).
 
 ## Where do I edit a feature?
 
@@ -12,7 +98,7 @@ Search for the API URL in [the Python routers](backend/backend/routers).
 | --- | --- | --- |
 | Change a label or button | The screen in [src/screens](src/screens) | Search for the text. The function next to `onClick` runs when you click. |
 | Add a field to an upload | [UploadScreen.jsx](src/screens/UploadScreen.jsx) | Find `startUpload`. Add the input and its `form.append` line here. |
-| Change the URL or method | [api.js](src/services/api.js) | Search for the function called by the screen. The first argument of `request` tells you the method. |
+| Change the URL or method | [api.js](src/services/api.js) | Find the function the screen calls. Look for `request(path, method)` or `postJson(path, fields)`. For upload progress, see `sendVideoForm`. |
 | Receive an upload field | [processing.py](backend/backend/routers/processing.py) or [batches.py](backend/backend/routers/batches.py) | One file uses `submit_file`. Multiple files use `submit_batch`. |
 | Change the rows a match returns | [processing.py](backend/backend/routers/processing.py) | Find `get_match_summary`. Look for the SELECT for the table you need. |
 | Calculate a player or team total | [performance.js](src/services/performance.js) | Start with `getPerformance` for one match or `getHistoryRecords` for all matches. |
@@ -34,10 +120,12 @@ To keep that value until the match is saved, include `stadium=stadium` in `_set_
 In VS Code, search for a function name such as `signIn` in [api.js](src/services/api.js). You can collapse unrelated sections with the arrows next to `#region`.
 
 ```js
-return request('POST', '/api/users/login', { data: credentials });
+export function signIn(credentials) {
+  return postJson('/api/users/login', credentials);
+}
 ```
 
-Read from left to right. POST sends data, the URL selects the Python route, and `credentials` contains the email and password. For a read, `request('GET', '/api/history')` needs only a method and a URL.
+`credentials` holds the email and password. `postJson` turns the fields into JSON text with `JSON.stringify` and chooses `POST`. `request` uses the browser’s `fetch` to send it. `readResponse` reads the reply with `response.json()` and reports errors. To read History, `fetchAllMatches` calls `fetchHistory`, which uses `request('/api/history', 'GET')`.
 
 ## Switch between guest mode and sign-in
 
@@ -48,7 +136,7 @@ Open [features.yaml](backend/features.yaml) and find `authentication`. Change on
 | `enabled: no` | Home | No Sign In, Sign Up or Logout | All saved matches |
 | `enabled: yes` | Sign In | Sign Up and Logout work as before | All saved matches |
 
-[App.jsx](src/App.jsx) loads the switches. [SplashScreen.jsx](src/screens/SplashScreen.jsx) decides which page to open. [api.js](src/services/api.js) calls `request('GET', '/api/history')` in both modes. For example, if users 2 and 7 upload one match each, both users and a guest can see both matches. A signed-in upload can still record its owner.
+[App.jsx](src/App.jsx) loads the switches. [SplashScreen.jsx](src/screens/SplashScreen.jsx) decides which page to open. [api.js](src/services/api.js) sends `GET /api/history` without a user ID in both modes. For example, if users 2 and 7 upload one match each, both users and a guest can see both matches. A signed-in upload can still record its owner.
 
 Guest mode clears the previous login in this browser. Signing back in restores access to the account's SQL Favorites. The `delete_match` switch controls deletion separately.
 
@@ -80,10 +168,10 @@ In [features.yaml](backend/features.yaml), change the switches, save and refresh
 | yes | no | no | No Highlights button |
 | no | either | either | No Highlights button |
 
-1. In [HomeScreen.jsx](src/screens/HomeScreen.jsx), `showHighlights` decides whether to show the button. Clicking it opens `/highlights`.
+1. In [HomeScreen.jsx](src/screens/HomeScreen.jsx), `flags.home_highlights` and `hasHighlights` decide whether to add the button to `actions`. Clicking it opens `/highlights`.
 2. In [Highlights.jsx](src/screens/Highlights.jsx), `chips` holds the visible button names. `chips[0]` is the first available choice.
 3. In [api.js](src/services/api.js), `fetchHomeHighlights()` loads the saved matches once. A goal video goes into both `groups.All` and `groups.Goals`. A full reel goes only into `groups['Master Highlights']`.
-4. Click **Goals**. React calls `setSelected('Goals')`. Now `groups[selected]` means `groups.Goals`. The page runs `videos.map(...)` to show each goal.
+4. Click **Goals**. React calls `setSelected('Goals')`. Now `groups[selected]` means `groups.Goals`. The page runs `videos.map(renderVideo)` to show each goal.
 
 Each combined match contributes at most one master reel. A match with only individual clips still appears in its event filters.
 
@@ -97,7 +185,7 @@ Open [features.yaml](backend/features.yaml), change the switches, save and refre
 | yes | no | The team names and shields on the scoreboard. |
 | no | either | No filter buttons. Both teams' results appear. |
 
-1. In [MatchSummaryScreen.jsx](src/screens/MatchSummaryScreen.jsx), find `teamChip(name)`. This function makes one button. Clicking Argentina runs `setSelectedTeam('Argentina')`. React draws the page again. The scoreboard buttons use the same function to select a team.
+1. In [MatchSummaryScreen.jsx](src/screens/MatchSummaryScreen.jsx), find `filterNames.map`. Clicking Argentina calls `setSelectedTeam('Argentina')`. When the chips are hidden, [Scoreboard.jsx](src/components/Scoreboard.jsx) uses that same function for its team buttons. Changing teams starts each reel at its first video.
 2. In [eventVisibility.js](src/services/eventVisibility.js), `eventsForTeam` keeps Argentina's events. A foul belongs to the team that committed it. For the saved Argentina–France example, Messi's goal and Otamendi's foul remain.
 3. The page counts those events and plays their clips in order. The score still shows both teams. The pass list follows the same selection.
 4. **Generate written summary** sends `?team=Argentina` through [api.js](src/services/api.js). In [written_summary.py](backend/backend/written_summary.py), `for_team` keeps that team's events before Gemma sees them.
@@ -108,7 +196,7 @@ Clicking **All Teams** sets the name to `''`. No saved rows or videos change.
 
 In [features.yaml](backend/features.yaml), set `save_written_summary` to `enabled: yes` and refresh the app. To follow the code, start with match 25 and **All Teams**.
 
-1. [MatchSummaryScreen.jsx](src/screens/MatchSummaryScreen.jsx) calls `fetchSavedWrittenSummary` in [api.js](src/services/api.js). It sends `GET /api/matches/25/written-summary`. A saved paragraph appears immediately, even with Ollama closed.
+1. [WrittenSummary.jsx](src/components/WrittenSummary.jsx) calls `fetchSavedWrittenSummary` in [api.js](src/services/api.js). It sends `GET /api/matches/25/written-summary`. A saved paragraph appears immediately, even with Ollama closed.
 2. On the first visit there is no paragraph. Click **Generate written summary**. The same URL now receives a `POST`. [processing.py](backend/backend/routers/processing.py) reads match 25's events and asks Gemma to write about them.
 3. In [written_summary.py](backend/backend/written_summary.py), `find_saved_summary` runs a `SELECT`. If it finds no row, `save_summary` runs an `INSERT`. SQL Server assigns a new `summary_id`.
 4. Click **Regenerate Summary**. Suppose the first row had `summary_id = 8`. This time the `SELECT` finds 8. The `UPDATE` changes only `summary_text` in row 8. If generation fails, the old paragraph stays.
@@ -144,8 +232,8 @@ In [features.yaml](backend/features.yaml), keep `detect_passes` and `passer_name
 | 41 | receiver | Unknown | 7 |
 
 1. In [eventVisibility.js](src/services/eventVisibility.js), `countPassesByTeam` adds one to France's total. It keeps the pass for display if details are on.
-2. In the same file, `getPassDetails` looks up the rows with event ID 41. `eventPlayer(event, match, 'passer')` returns **#11 Alex**. `eventPlayer(event, match, 'receiver')` returns **#7**.
-3. In [MatchSummaryScreen.jsx](src/screens/MatchSummaryScreen.jsx), `PassPlayers` shows **#11 Alex → #7** under France. With no name or number the label is **Unknown**.
+2. In the same file, `getPassDetails` calls `eventPlayer` for the passer and receiver of event 41. Their `label` values are **#11 Alex** and **#7**.
+3. In [PassDetails.jsx](src/components/PassDetails.jsx), `PassPair` shows **#11 Alex → #7** under France. With no name or number the label is **Unknown**.
 
 Each pass counts once. The same logic handles a combined match. An assist is a role on a goal and never adds another pass. Changing the display switches keeps the saved data.
 
@@ -162,7 +250,7 @@ Turn on `show_goal_build_up` in [features.yaml](backend/features.yaml) and refre
 | 18 seconds | #9 Lee → #10 |
 | 21 seconds | #10 scores |
 
-1. [MatchSummaryScreen.jsx](src/screens/MatchSummaryScreen.jsx) calls `getGoalBuildUp(goal, match)` for the goal. It supplies the full match, even if the team pass list is hidden.
+1. [MatchHighlights.jsx](src/components/MatchHighlights.jsx) calls `getGoalBuildUp(event, match)` for the goal. It supplies the full match, even if the team pass list is hidden.
 2. [eventVisibility.js](src/services/eventVisibility.js) starts with #10 as the expected receiver. The 18-second pass reached #10, so the next receiver to look for is #9 Lee.
 3. The 14-second pass reached #9 Lee. The 10-second pass reached #8. Each time, `unshift` puts the earlier pass at the front so you see the passes in playing order.
 4. If an opponent took the ball between the second and third pass and the app recorded that change, only the final pass appears. With no connected pass the section stays hidden.
@@ -181,7 +269,7 @@ Open [features.yaml](backend/features.yaml). These are three independent setting
 
 **Example from match 6.** In goal 9, #7 Chemsdine Talbi scored and #37 Jocelin Ta Bi assisted.
 
-1. [MatchSummaryScreen.jsx](src/screens/MatchSummaryScreen.jsx) calls `renderEvent` for this goal. If `flags.show_assister_on_goal` is on, it calls `getGoalAssister`.
+1. [MatchHighlights.jsx](src/components/MatchHighlights.jsx) calls `renderEvent` for this goal. If `flags.show_assister_on_goal` is on, it calls `getGoalAssister`.
 2. [eventVisibility.js](src/services/eventVisibility.js) checks the rows in `match.occurBy`. It needs both `eventId === 9` and `role === 'assister'`. This skips the scorer and any assists from other goals.
 3. The screen adds **Assisted by #37 Jocelin Ta Bi** below the goal. With only a name, it shows that name. With no known name, it skips the line.
 
@@ -191,31 +279,35 @@ A saved match can show an existing assist immediately. If the original analysis 
 
 In VS Code, press **Ctrl+Shift+F** and search for `Edit here`. Set **Files to include** to `src` to see the main editing points. You can also press **Ctrl+P** and type a file name, then **Ctrl+F** and type the search text below.
 
-**Try one small change first.** Open [HomeScreen.jsx](src/screens/HomeScreen.jsx). Find `const recentMatchLimit = 5;`. Change `5` to `3` and save. If you have at least four saved matches, Home now shows three. **See All** still opens the complete list. Change it back to `5` to restore the original display.
+**Try one small change first.** Open [HomeScreen.jsx](src/screens/HomeScreen.jsx). Find `<MatchList home limit={5} />`. Change `5` to `3` and save. If you have at least four saved matches, Home now shows three. **See All** still opens the complete list. Change it back to `5` to restore the original display.
 
 | If your task is to change… | Open | Search for |
 | --- | --- | --- |
 | How long the welcome screen stays open | [SplashScreen.jsx](src/screens/SplashScreen.jsx) | `splashDurationMs` · 3000 means 3 seconds |
-| Login or registration | [AuthScreen.jsx](src/screens/AuthScreen.jsx) | `function logIn` or `function createAccount` |
-| A button in the bottom bar | [App.jsx](src/App.jsx) | `Main navigation` · each `NavItem` is a button |
-| A button on Home | [HomeScreen.jsx](src/screens/HomeScreen.jsx) | `quickActions` |
-| Number of events shown on each Home card | [HomeScreen.jsx](src/screens/HomeScreen.jsx) | `eventsPerCard` |
-| What clicking a History card opens | [MatchHistoryScreen.jsx](src/screens/MatchHistoryScreen.jsx) | `function openMatch` |
-| A button below every score in History | [MatchHistoryScreen.jsx](src/screens/MatchHistoryScreen.jsx) | `Edit here` inside `renderMatch` |
-| The Goals and Fouls buttons | [MatchCard.jsx](src/components/MatchCard.jsx) | `function MatchEvents` |
-| The star or Delete button | [MatchCard.jsx](src/components/MatchCard.jsx) | `toggleFavorite` or `handleDelete` |
+| Login or registration | [AuthScreen.jsx](src/screens/AuthScreen.jsx) | `handleSubmit`, then `await signIn` or `await signUp` |
+| A button in the bottom bar | [App.jsx](src/App.jsx) | Find `const tabs`. Each entry has a label, a path and an icon. Its path must match a `<Route>`. |
+| A button on Home | [HomeScreen.jsx](src/screens/HomeScreen.jsx) | Find `const actions`. The next two `if` statements add optional buttons. |
+| Number of events shown on each Home card | [MatchCard.jsx](src/components/MatchCard.jsx) | `eventsPerCard` |
+| What clicking a History card opens | [MatchCard.jsx](src/components/MatchCard.jsx) | `navigate(summaryPage` |
+| A button below every score in History | [MatchCard.jsx](src/components/MatchCard.jsx) | `Add a button beside Show events` |
+| The Goals and Fouls buttons | [MatchEvents.jsx](src/components/MatchEvents.jsx) | Search for `history-filters` for the layout and [getHistoryEvents](src/services/eventVisibility.js) for the rule. |
+| How the star and Delete buttons look | [MatchCard.jsx](src/components/MatchCard.jsx) | `className="favorite-match"` or `className="delete-match"` |
+| What those buttons do | [MatchCard.jsx](src/components/MatchCard.jsx) | `toggleFavorite` or `handleDelete` |
 | Form limits for video count or size | [UploadScreen.jsx](src/screens/UploadScreen.jsx) | `MAX_VIDEOS` and `MAX_GB_PER_VIDEO` |
 | How often progress is checked | [ProcessingScreen.jsx](src/screens/ProcessingScreen.jsx) | `JOB_CHECK_MS` for one video or `BATCH_CHECK_MS` for several. This changes how often the page asks for progress. Detection speed stays the same. |
-| The caption below a highlight | [MatchSummaryScreen.jsx](src/screens/MatchSummaryScreen.jsx) | `function HighlightEvent` |
+| The written paragraph or its buttons | [WrittenSummary.jsx](src/components/WrittenSummary.jsx) | `className="written-match-summary"` draws the text and buttons. `loadParagraph` reads saved text and `generateSummary` requests a new one. |
+| How each reel plays the next clip | [MatchHighlights.jsx](src/components/MatchHighlights.jsx) | Search for `onEnded` on a `<video>`. `playNext` advances only that reel. |
+| Highlights from Home or a single match | [Highlights.jsx](src/screens/Highlights.jsx) | `loadVideos` requests all groups. `loadHighlights` requests one match. |
+| The caption below a highlight | [MatchHighlights.jsx](src/components/MatchHighlights.jsx) | `clip.events.map(renderEvent)` |
 | The shirt number next to a name | [eventVisibility.js](src/services/eventVisibility.js) | `function playerLabel` |
-| The number of bars shown before **Show all** | [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx) | `rowLimit` |
+| The number of bars shown before **Show all** | [PerformanceChart.jsx](src/components/PerformanceChart.jsx) | `rowLimit` |
 | Which events count in performance totals | [performance.js](src/services/performance.js) | `function getPerformance` |
 | The address for a request | [api.js](src/services/api.js) | Search for the function the screen calls, such as `fetchMatchSummary` |
 | A feature switch | [features.yaml](backend/features.yaml) | Find the feature name and its `enabled` value. Save and refresh the page. |
 
 The upload form and server both check limits. The server uses `MAX_CHUNKS` in [batches.py](backend/backend/routers/batches.py) and `MAX_UPLOAD_BYTES` in [processing.py](backend/backend/routers/processing.py). Raising only a form limit cannot raise a server limit.
 
-For a shorter view in VS Code, collapse the **Appearance** section using the arrow beside `#region Appearance`. This hides the long style definitions in the editor. The running app stays the same.
+For a shorter view in VS Code, collapse the **Styles** section using the arrow beside `#region Styles`. This hides the long style definitions in the editor. The running app stays the same.
 
 ## Study one feature at a time
 
@@ -224,31 +316,31 @@ Start at [main.jsx](src/main.jsx). It draws `App`. In [App.jsx](src/App.jsx), fi
 | Step | Open this file | What to follow |
 | --- | --- | --- |
 | 1. Start | [SplashScreen.jsx](src/screens/SplashScreen.jsx) | Follow the timer and the next page. |
-| 2. Sign in or register | [AuthScreen.jsx](src/screens/AuthScreen.jsx) | Both pages use `AuthForm`. In `handleSubmit`, `isSignUp` decides which API to call. |
-| 3. Home | [HomeScreen.jsx](src/screens/HomeScreen.jsx) | `loadRecentMatches` gets the records. `recentMatchCards` shows up to five. |
-| 4. History | [MatchHistoryScreen.jsx](src/screens/MatchHistoryScreen.jsx) | `loadMatches` gets data, `renderMatch` draws one card and `openMatch` handles a click. |
-| 5. Card buttons | [MatchCard.jsx](src/components/MatchCard.jsx) | Find `FavoriteButton`, `DeleteMatchButton` or `MatchHistoryLinks`. Both Favorites modes live in [favorites.js](src/services/favorites.js). |
+| 2. Sign in or register | [AuthScreen.jsx](src/screens/AuthScreen.jsx) | Both pages use `AuthScreen`. In `handleSubmit`, `isSignUp` decides which API to call. |
+| 3. Home | [HomeScreen.jsx](src/screens/HomeScreen.jsx) | `<MatchList home limit={5} />` shows up to five recent cards. |
+| 4. History | [MatchHistoryScreen.jsx](src/screens/MatchHistoryScreen.jsx) | Open [MatchList.jsx](src/components/MatchList.jsx). `loadMatches` gets the data. `cards.push` adds one card at a time. |
+| 5. Shared card buttons | [MatchCard.jsx](src/components/MatchCard.jsx) | Find `toggleFavorite` or `handleDelete`. [favorites.js](src/services/favorites.js) handles browser and database favorites. |
 | 6. Upload | [UploadScreen.jsx](src/screens/UploadScreen.jsx) | Find `startUpload` to edit the form. [api.js](src/services/api.js) remembers the upload across pages. |
-| 7. Processing | [ProcessingScreen.jsx](src/screens/ProcessingScreen.jsx) | Read `ProcessingScreen` for one video or `BatchAnalysis` and `Chunk` for multiple clips. |
-| 8. Summary | [MatchSummaryScreen.jsx](src/screens/MatchSummaryScreen.jsx) | `loadSummary` gets the match. `renderClip` draws each video and its events. `generateSummary` requests the written recap. |
-| 9. Highlights | [Highlights.jsx](src/screens/Highlights.jsx) | `openHighlight` passes one video to `ExpandedHighlightView`. |
+| 7. Processing | [ProcessingScreen.jsx](src/screens/ProcessingScreen.jsx) | Read `ProcessingScreen` for one video or `BatchAnalysis` and `renderChunk` for multiple clips. |
+| 8. Summary | [MatchSummaryScreen.jsx](src/screens/MatchSummaryScreen.jsx) | `loadSummary` gets one result. Follow `matchData` into Scoreboard, PassDetails, WrittenSummary and MatchHighlights. |
+| 9. Highlights | [Highlights.jsx](src/screens/Highlights.jsx) | `navigate('/expanded'` sends a selected match clip to `ExpandedHighlightView`. |
 | 10. Performance | [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx) | Follow `chooseRecord`, `chooseTeam` and `PerformanceChart`. [performance.js](src/services/performance.js) calculates the totals. |
-| 11. Player photos | [PlayerPhotos.jsx](src/screens/PlayerPhotos.jsx) | Follow `choosePlayer`, then `showPhotos` and `updateGallery`. |
+| 11. Player photos | [PlayerPhotos.jsx](src/screens/PlayerPhotos.jsx) | Follow `choosePlayer`, then `showPhotos`, `uploadPhotos` or `removePhoto`. |
 
 ### Where do I change the appearance?
 
-For `className="record-controls"`, search [global.css](src/global.css) for `.record-controls`. That file also contains the rules for player photos, video processing and match cards. For `style={styles.card}`, search the same screen for `card:`. Shared colors and fonts are in [theme.js](src/theme.js).
+For `className="record-controls"`, search [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx) for `.record-controls` under `#region Styles`. For `style={styles.card}`, search the same screen for `card:`. [MatchCard.jsx](src/components/MatchCard.jsx) holds shared card styles. See [global.css](src/global.css) for app-wide rules and [theme.js](src/theme.js) for common colors and fonts.
 
 ### What happens when I sign in?
 
 1. Each input saves its value in React. Pressing **Sign In** runs `handleSubmit` in [AuthScreen.jsx](src/screens/AuthScreen.jsx).
-2. For Sign In, `handleSubmit` calls `logIn()`. It builds `form` from the email and password. Then `signIn(form)` passes those values to [api.js](src/services/api.js). Its `request` function uses `JSON.stringify` to make the request text and sends `POST /api/users/login`.
+2. `handleSubmit` calls `signIn({ Email: email, Password: password })`. In [api.js](src/services/api.js), `signIn` sends these values to `POST /api/users/login` using `JSON.stringify`.
 3. FastAPI checks the fields against `LoginRequest` before running `login` in [users.py](backend/backend/routers/users.py).
 4. `response.json()` reads the reply. On success, React saves the returned account in the browser and opens `/home`. On failure the form shows an error.
 
 ## Opening a screen
 
-In [MatchHistoryScreen.jsx](src/screens/MatchHistoryScreen.jsx), `useNavigate()`
+In [MatchList.jsx](src/components/MatchList.jsx), `useNavigate()`
 gives you the `navigate` function. The button below waits for a click and opens Upload.
 
 ```jsx
@@ -264,19 +356,19 @@ gives you the `navigate` function. The button below waits for a click and opens 
 | `<Link to="/upload">Upload videos</Link>` | Open Upload when someone follows this link. |
 | `<Navigate replace to="/signin" />` | Go to Sign In automatically. Back skips the replaced page. |
 
-To change where a match card opens, look for `openMatch` in Home or History.
-The separate **View full summary** link is in [MatchHistoryLinks](src/components/MatchCard.jsx).
+To change the destination of a card, find `let summaryPage = '/summary'` in [MatchCard.jsx](src/components/MatchCard.jsx).
+**View full summary** uses that destination too. On the Desktop app, **Show Highlights** sends `match.matchId` and `match.batchId` through `state` to [Highlights.jsx](src/screens/Highlights.jsx). An older `?batch=` link also works.
 
 ## Where to look
 
 | Task | React screen or component | Function in api.js | Python file and function |
 | --- | --- | --- | --- |
-| Sign in | [SignInScreen](src/screens/AuthScreen.jsx) | `signIn` | [users.py](backend/backend/routers/users.py) → `login` |
-| Create an account | [SignUpScreen](src/screens/AuthScreen.jsx) | `signUp` | [users.py](backend/backend/routers/users.py) → `register` |
-| Show history | [HomeScreen](src/screens/HomeScreen.jsx) or [MatchHistoryScreen](src/screens/MatchHistoryScreen.jsx) | `fetchAllMatches` | [processing.py](backend/backend/routers/processing.py) → `match_history` |
-| Browser favorites | [FavoriteButton](src/components/MatchCard.jsx) | [useFavorites](src/services/favorites.js) → `setFavorite` | [favorites.js](src/services/favorites.js) saves IDs in the browser |
-| Database favorites | [FavoriteButton](src/components/MatchCard.jsx) | [useDatabaseFavorites](src/services/favorites.js) → [api.js](src/services/api.js) | [favorites.py](backend/backend/routers/favorites.py) uses SQL |
-| Delete a saved match | [DeleteMatchButton](src/components/MatchCard.jsx) | `deleteMatch` | [history.py](backend/backend/routers/history.py) → `delete_match` or `delete_batch` |
+| Sign in | [AuthScreen](src/screens/AuthScreen.jsx) | `signIn` | [users.py](backend/backend/routers/users.py) → `login` |
+| Create an account | [AuthScreen](src/screens/AuthScreen.jsx) | `signUp` | [users.py](backend/backend/routers/users.py) → `register` |
+| Show history | [MatchList.jsx](src/components/MatchList.jsx) | `fetchAllMatches` | [processing.py](backend/backend/routers/processing.py) → `match_history` |
+| Browser favorites | [toggleFavorite](src/components/MatchCard.jsx) | [useFavorites](src/services/favorites.js) → `setFavorite` | [favorites.js](src/services/favorites.js) saves IDs in the browser |
+| Database favorites | [toggleFavorite](src/components/MatchCard.jsx) | [useDatabaseFavorites](src/services/favorites.js) → [api.js](src/services/api.js) | [favorites.py](backend/backend/routers/favorites.py) uses SQL |
+| Delete a saved match | [handleDelete](src/components/MatchCard.jsx) | `deleteMatch` | [history.py](backend/backend/routers/history.py) → `delete_match` or `delete_batch` |
 | Open one match | [MatchSummaryScreen](src/screens/MatchSummaryScreen.jsx) | `fetchMatchSummary` | [processing.py](backend/backend/routers/processing.py) → `get_match_summary` |
 | Open a multi-video match | [MatchSummaryScreen](src/screens/MatchSummaryScreen.jsx) | `fetchBatchMatchSummary` | [batches.py](backend/backend/routers/batches.py) → `combined_match` |
 | Upload videos | [UploadScreen](src/screens/UploadScreen.jsx) | `uploadVideo` | [processing.py](backend/backend/routers/processing.py) → `submit_file` or [batches.py](backend/backend/routers/batches.py) → `submit_batch` |
@@ -284,8 +376,8 @@ The separate **View full summary** link is in [MatchHistoryLinks](src/components
 | Confirm the kits | [ProcessingScreen](src/screens/ProcessingScreen.jsx) | `confirmTeams` | [processing.py](backend/backend/routers/processing.py) → `confirm_teams` |
 | Show progress and results | [ProcessingScreen](src/screens/ProcessingScreen.jsx) | `getJobStatus`, `getJobResult` | [processing.py](backend/backend/routers/processing.py) → `job_status`, `job_result` |
 | Manage multiple clips | [BatchAnalysis](src/screens/ProcessingScreen.jsx) | `getBatchStatus`, `updateChunk` | [batches.py](backend/backend/routers/batches.py) → `batch_status`, `confirm_chunk`, `retry_chunk`, `exclude_chunk` |
-| Play goals or fouls | [MatchSummaryScreen](src/screens/MatchSummaryScreen.jsx) | `getEventVideos` uses the match data already loaded | [export.py](backend/highlights/export.py) → `export_highlights` creates files |
-| Write a recap | [WrittenMatchSummary](src/screens/MatchSummaryScreen.jsx) | `fetchWrittenSummary` | [processing.py](backend/backend/routers/processing.py) → `write_match_summary` or [batches.py](backend/backend/routers/batches.py) → `write_batch_summary` |
+| Play goals or fouls | [MatchHighlights.jsx](src/components/MatchHighlights.jsx) | `getEventVideos` uses the match data already loaded | [export.py](backend/highlights/export.py) → `export_highlights` creates files |
+| Write a recap | [generateSummary](src/components/WrittenSummary.jsx) | `fetchWrittenSummary` | [processing.py](backend/backend/routers/processing.py) → `write_match_summary` or [batches.py](backend/backend/routers/batches.py) → `write_batch_summary` |
 | Choose a player for photos | [PlayerPhotos](src/screens/PlayerPhotos.jsx) | `fetchRoster` | [players.py](backend/backend/routers/players.py) → `list_photo_players` |
 | Manage photos | [PlayerPhotos](src/screens/PlayerPhotos.jsx) | `fetchPlayerPhotos`, `uploadPlayerPhotos`, `deletePlayerPhoto` | [players.py](backend/backend/routers/players.py) |
 | Check feature switches | [AppLayout](src/App.jsx) | `fetchFeatures` | [features.py](backend/backend/routers/features.py) → `list_features` reads [features.yaml](backend/features.yaml) |
@@ -294,7 +386,7 @@ The separate **View full summary** link is in [MatchHistoryLinks](src/components
 
 1. Set `authentication` and `favorite_matches_backend` to yes in [features.yaml](backend/features.yaml) and refresh. [useFavorites](src/services/favorites.js) chooses SQL for the signed-in account.
 2. Sign in as user 2. [users.py](backend/backend/routers/users.py) checks the password and gives the browser a random login token. [favorite_sessions.py](backend/backend/favorite_sessions.py) uses that token to look up user 2 for each request.
-3. Click **Favorite** on match 25. [FavoriteButton](src/components/MatchCard.jsx) calls `setFavorite(match, true)`. The code turns match 25 into `"match:25"`. A combined match has one ID such as `"batch:abc"`.
+3. Click **Favorite** on match 25. [toggleFavorite](src/components/MatchCard.jsx) calls `setFavorite(match, true)`. The code turns match 25 into `"match:25"`. A combined match has one ID such as `"batch:abc"`.
 4. [api.js](src/services/api.js) sends `PUT /api/favorites/match:25`. [favorites.py](backend/backend/routers/favorites.py) checks History. If the card is new to this list, SQL inserts the pair `(2, 'match:25')` and `db.commit()` saves it.
 5. The API returns the updated IDs. React calls `setIds(updated)`. When the page opens again, `GET /api/favorites` reads the saved IDs. The screen filters the usual match cards with `savedMatches.filter(favorites.isFavorite)`.
 6. Click **Remove**. The browser sends `DELETE /api/favorites/match:25`. The two conditions in the SQL select just this user's favorite. The original match and other users' favorites stay in place.
@@ -310,7 +402,7 @@ DELETE FROM favorites WHERE user_id = 2 AND card_id = 'match:25';
 ## Dry run for adding match 25 to browser Favorites
 
 1. For a signed-in account, set `authentication` and `favorite_matches` to yes and `favorite_matches_backend` to no in [features.yaml](backend/features.yaml) and refresh. [AppLayout](src/App.jsx) shows Favorites after AI Analyst and shares the switches with Home and History through `Outlet`.
-2. Press **Favorite**. [FavoriteButton](src/components/MatchCard.jsx) calls `event.stopPropagation()` so the match summary stays closed.
+2. Press **Favorite**. [toggleFavorite](src/components/MatchCard.jsx) calls `event.stopPropagation()` so the match summary stays closed.
 3. `setFavorite(match, true)` calls `saveFavorite`. For user 2, the browser saves `["match:25"]` under `footy.favorites.2`. A combined match uses one key such as `batch:abc`.
 4. `JSON.stringify` converts the array to text. `readFavorites` uses `JSON.parse` to read the array after refresh or sign-in on the same browser and app address.
 5. [App.jsx](src/App.jsx) opens the History screen with `favoritesOnly`. The line `savedMatches.filter(favorites.isFavorite)` selects the cards whose IDs are saved.
@@ -332,19 +424,24 @@ DELETE FROM favorites WHERE user_id = 2 AND card_id = 'match:25';
 3. Python joins `players` and `teams` on `team_id`. Each row has the player ID, name, shirt number and team. No match history is required.
 4. Suppose a player has ID 42 and wears shirt 7. `players.map()` creates an option showing the team, #7 and the name. Its value is 42.
 5. Choosing the option runs `choosePlayer`. It saves `"42"` in `playerId` and clears the old gallery.
-6. **Load reference images** runs `showPhotos`, which calls `updateGallery('load')`. It uses `fetchPlayerPhotos("42")` to request `GET /api/players/42/reference-images`. React displays the returned gallery.
+6. **Load reference images** runs `showPhotos`. It calls `fetchPlayerPhotos("42")` for `GET /api/players/42/reference-images`. The **Upload reference images** and **Remove** buttons run `uploadPhotos` and `removePhoto`.
 
 ## Dry run for match 25
 
-Open History. After the first render, `useEffect` calls `loadMatches()`. [api.js](src/services/api.js) requests `GET /api/history`, then loads the details for each card. `setSavedMatches(data || [])` stores the list. React draws the screen again. In `matches.map(renderMatch)`, the argument `match` is one whole record. `key` helps React keep track of the card when the list changes. The click handler decides what to open.
+Open **Predictions**. In [MatchList.jsx](src/components/MatchList.jsx), `loadMatches()` calls `fetchAllMatches()` in [api.js](src/services/api.js).
 
-1. Clicking a single match in History calls `openMatch(match)`. The card is an object. Its `match.matchId` is `25`.
-2. `navigate` opens the summary page and passes `{ matchId: 25 }` in the navigation state.
+- `GET /api/history` loads the list. In [processing.py](backend/backend/routers/processing.py), `_saved_match_rows` reads `matches`. The SQL expression `match_id AS matchId` gives React the field `matchId`. The `match_history` route groups clips from one batch into a single card.
+- `loadMatchCard` loads details once per card. Two single-video matches, 25 and 26, need three match requests in total. The first gets the list, and the other two read `/api/matches/25` and `/api/matches/26`. Settings and database Favorites load separately.
+- For matches 25 and 26, `cardRequests` holds two requests in progress. `await Promise.all(cardRequests)` waits for both. Even if 26 finishes first, the first card still belongs to 25. `skipDeleted: true` lets History skip a match deleted while the page was loading.
+- `setSavedMatches(data || [])` saves the list in React. In the loop, `cards.push(...)` adds one card and `key={match.batchId || match.matchId || match.M_id}` lets React identify it. The page displays the list with `{cards}`.
+
+1. For match 25 in Predictions, `summaryPage` is `'/summary'` and `summaryData` is `{ matchId: 25, fromFavorites: false }`.
+2. Here `cardState` holds `summaryData`. Clicking the card runs `navigate(summaryPage, { state: cardState })`.
 3. `MatchSummaryScreen.jsx` reads that value from `location.state` and calls `fetchMatchSummary(25)`.
 4. `api.js` sends `GET /api/matches/25`. FastAPI matches `/api/matches/{match_id}` and calls `get_match_summary` with `match_id = 25`.
 5. Python sets `parameters = {"match_id": 25}`. SQLAlchemy supplies the value for `:match_id` in each query.
 6. `result.mappings()` lets the loop read each column by name. For example, `event["event_type"]` becomes `eventType` in the reply.
-7. The shared `request` function reads the JSON reply. `setMatchData(data)` saves it in React. React draws the score, videos and event details.
+7. `readResponse(response)` reads the JSON reply in [api.js](src/services/api.js). `setResult(data)` saves it in React. The summary displays the score, videos and events.
 
 A multi-video match carries its batch ID in the page URL. The backend reads each saved match in playback order and returns one summary.
 
@@ -375,15 +472,16 @@ For example, SQL returns `time_seconds`. Python places it in `"timeSec": event["
 
 Change `enabled` under `show_history_events` in [features.yaml](backend/features.yaml).
 Use `yes` to show the button or `no` to hide it. Save the file and reopen Match History.
-`AppLayout` uses `usePageSettings`, which calls `fetchFeatures()` for `GET /api/features`. It passes the switches through `<Outlet>`. The History screen reads them with `useOutletContext()`.
-The line `showEventsButton={flags.show_history_events}` passes the answer to each card.
+In [App.jsx](src/App.jsx), `AppLayout` runs `loadSwitches()` to call `fetchFeatures()` for `GET /api/features`. It passes the switches through `<Outlet>`. History reads them with `useOutletContext()`.
+In [MatchEvents.jsx](src/components/MatchEvents.jsx), `flags.show_history_events` controls the button and its event list.
 
 Suppose one match has two goals and one foul.
 
-1. [MatchHistoryLinks](src/components/MatchCard.jsx) opens the list when you click **Show events**. `stopPropagation()` keeps the click from also opening the match summary.
-2. [MatchEvents](src/components/MatchCard.jsx) takes only goals and fouls from `match.events`. **All** shows the three events together. The loop puts both goals into `goals` and the foul into `fouls`. It adds all three to `all` in match order.
-3. Clicking **Goals** sets `selected` to `"Goals"`. The line `if (selected === 'Goals') results = goals;` picks the two goals.
-4. `results.map()` draws one card for each goal. The video comes from that goal’s `clipFileLocation`. Fouls work the same way.
+1. Click **Show events** on match 25. `setSelected('All')` opens its list. The button row uses `stopPropagation()` so the card stays on History.
+2. `getHistoryEvents(match)` makes three lists. `groups.All` holds all three events in match order. `groups.Goals` holds two goals and `groups.Fouls` holds one foul.
+3. Click **Goals**. `changeFilter('Goals')` saves `'Goals'` in `selected`. React draws the card again. Now `results = groups[selected]` means `results = groups.Goals`. Each card remembers its own choice.
+4. `results.map(renderEvent)` runs `renderEvent` twice, once for each goal. Each call returns one `<article>` with the player, team and video from `event.clipFileLocation`.
+5. **Hide events** clears the filter for match 25. Opening it again starts on **All**.
 
 ## Search player and team records
 
@@ -431,10 +529,10 @@ shows two assists. The goals still belong to Chemsdine Talbi. The separate
 
 1. Select **Player Performance**. [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx) calls `fetchAllMatches()` once when Performance opens. Multiple clips saved as one History entry come back as one match.
 2. [performance.js](src/services/performance.js) calls `getPerformance(match)` for each match. For a foul, the row with role `fouler` tells us who committed it. For a goal we use `scorer`.
-3. `getHistoryRecords()` uses `addMatch()` to group saved events by the full name when both player switches above are on. Otherwise it uses the saved player ID when one is available. Each foul adds one to Dembélé's record and one to France's record.
+3. `getHistoryRecords()` uses `addMatch()` to group saved events by the full name when both `player_team_filter` and `player_full_name_match` are on. Otherwise it uses the saved player ID when one is available. Each foul adds one to Dembélé's record and one to France's record.
 4. Type `dembele`. `searchName()` makes uppercase and lowercase letters match, removes extra spaces and ignores accents. `filter()` keeps the names that contain the search text.
 5. You can also pick **Ousmane Dembele · France** from the dropdown. Its `onChange` calls `chooseRecord()` with the selected ID. The search box fills in his name.
-6. `RecordDetails` shows his totals and `record.matches.map()` shows where they came from. Searching for France uses the team list instead.
+6. The selected player's totals appear under `record-detail` in [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx). `record.matches.map()` displays the individual matches. To search for France, switch to **Team Performance**.
 
 Each History entry counts once. Repeat uploads can contain the same footage.
 A player's list includes only matches where the app recorded that player. Team
@@ -453,7 +551,7 @@ The `player_full_name_match` switch chooses how to connect different player IDs.
 3. In [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx), the dropdown
    calls `chooseTeam()`. React remembers the team ID in the URL as `playerTeam`.
 4. `find()` picks that team from `playerTeams`. The line
-   `const displayedRecord = teamRecord || allTeams;` picks the team's record
+   `const record = teamRecord || allTeams;` picks the team's record
    if found. Otherwise it uses the full record. The same component displays
    the totals, match chart and history in either case.
 
@@ -483,13 +581,13 @@ Both modes leave the database unchanged.
 ### How the goals and fouls chart works
 
 1. In [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx), `showChart` reads the chart switch for the open sheet. The comparison above the list also needs `showChartInitially`. A selected record only needs `showChart`.
-2. `rows={results}` sends the same players or teams you see in the table to [PerformanceChart](src/screens/PerformanceScreen.jsx). Selecting a name sends `rows={record.matches}` instead.
+2. `<PerformanceChart data={results} compare={heading} />` compares the visible names. Selecting one name passes `data={record.matches}`. To edit the bars, open [PerformanceChart.jsx](src/components/PerformanceChart.jsx).
 3. The chart sorts a copy by the number of goals plus fouls. This puts the busiest records first without moving the table rows. For a selected name, it keeps the match dates in History order.
 4. The `for` loop finds the largest single count. `visible.map()` draws two bars per row. Green shows goals and orange shows fouls.
-5. Suppose the largest count is 5. For 3 goals, `Bar` calculates `(3 / 5) * 100 = 60`. React sets the green bar's width to `60%`. The minimum scale is 1 so zero goals and zero fouls give two empty bars.
+5. Suppose the largest count is 5. For 3 goals, the `goal-bar` style calculates `(3 / 5) * 100 = 60`. React sets the green bar's width to `60%`. The minimum scale is 1 so zero goals and zero fouls give two empty bars.
 
 For an exam task asking for ten rows instead of five, change `const rowLimit = 5` to `const rowLimit = 10` in
-[PerformanceChart](src/screens/PerformanceScreen.jsx). No SQL changes or new API calls are needed.
+[PerformanceChart.jsx](src/components/PerformanceChart.jsx). No SQL changes or new API calls are needed.
 
 ## What runs automatically
 
@@ -503,7 +601,7 @@ For an exam task asking for ten rows instead of five, change `const rowLimit = 5
 To add a **Show goals** button for the open match, first check whether the screen already has the data. Here it has `matchData.events`. You can filter that list in the screen without another SQL query.
 
 ```js
-const goals = matchData.events.filter(event => event.eventType === 'goal');
+const goalEvents = (matchData.events || []).filter(event => event.eventType === 'goal');
 ```
 
 If your teacher asks for a **new API**, follow the same three places as the dry run. Add a route in `processing.py`, a named function in `api.js`, and a button handler in the screen. Use SQL parameters for values such as match IDs.

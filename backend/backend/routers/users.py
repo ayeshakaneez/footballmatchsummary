@@ -3,7 +3,6 @@
 import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import text
-from sqlalchemy.engine import Row
 from sqlalchemy.orm import Session
 
 from feature_flags import load_features
@@ -15,11 +14,6 @@ from ..schemas import AuthResponse, LoginRequest, RegisterRequest, UserResponse
 
 
 router = APIRouter(prefix="/api/users", tags=["users"])
-
-
-def _user_response(user: Row) -> UserResponse:
-    # Only these three fields can leave the server. Keep the password hash private.
-    return UserResponse(userId=user.user_id, username=user.username, email=user.email)
 
 
 def _log_action(db, user_id, action, request):
@@ -118,10 +112,12 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         token = start_session(db, user.user_id)
     db.commit()
 
+    # Send only the public account fields to React. Keep the password hash private.
+    signed_in_user = UserResponse(userId=user.user_id, username=user.username, email=user.email)
     return AuthResponse(
         success=True,
         message="Login successful.",
-        user=_user_response(user),
+        user=signed_in_user,
         favoriteToken=token,
     )
 

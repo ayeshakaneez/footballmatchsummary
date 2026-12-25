@@ -1,28 +1,44 @@
+import { FouledPlayer } from '../components/MatchEvents';
 import { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation, useOutletContext } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
 import { fetchHighlights, fetchHomeHighlights, resolveVideoUrl } from '../services/api';
 import { isEventVisible } from '../services/eventVisibility';
-import { ClipScore, FouledPlayer } from '../components/MatchCard';
+
+// The list shows the time next to the title. The detail screen puts it after the team.
+function playerLine(highlight, includeTime = false) {
+  const parts = [];
+  if (highlight.player) parts.push(highlight.player);
+  if (highlight.team) parts.push(highlight.team);
+  if (includeTime && highlight.time) parts.push(highlight.time);
+  return parts.join(' · ');
+}
 
 // Home opens /highlights without an ID. A match still opens its own clips.
 function MatchHighlightsList() {
-  // 1. Logic for the selected match and available filters
   const { state, search } = useLocation();
   const flags = useOutletContext();
   const matchId = state?.matchId;
-  const batchId = new URLSearchParams(search).get('batch');
+  // Older links pass the batch ID in the URL, for example /highlights?batch=abc123.
+  const batchId = state?.batchId || new URLSearchParams(search).get('batch');
 
+  // Changing the key starts a fresh list when the user opens another match.
+  if (matchId || batchId) {
+    let key = 'match-' + matchId;
+    if (batchId) key = 'batch-' + batchId;
+    return <SavedHighlights key={key} matchId={matchId} batchId={batchId} />;
+  }
+
+  // Edit the Home filters here. Saved matches work with both switches off.
   const chips = [];
   if (flags.all_match_highlights) chips.push('All', 'Goals', 'Fouls');
   if (flags.master_highlights) chips.push('Master Highlights');
-
-  // 2. Screen (JSX)
-  if (matchId || batchId) return <MatchClips matchId={matchId} batchId={batchId} />;
   if (chips.length === 0) {
+    let message = 'Highlights are turned off.';
+    if (flags.loadFailed) message = 'Could not load highlight settings.';
     return (
       <div style={listStyles.emptyState}>
-        <p role="status">{flags.loadFailed ? 'Could not load highlight settings.' : 'Highlights are turned off.'}</p>
+        <p role="status">{message}</p>
         <Link to="/home">Back to Home</Link>
       </div>
     );
@@ -31,14 +47,15 @@ function MatchHighlightsList() {
 }
 
 function HomeHighlights({ chips }) {
-  // 1. Logic for videos from all saved matches
-  const [selected, setSelected] = useState(chips[0]);
   const [groups, setGroups] = useState(null);
+  const [selected, setSelected] = useState(chips[0]);
   const [error, setError] = useState(false);
+  const [failedVideos, setFailedVideos] = useState([]);
 
-  // Load once. Clicking a chip just chooses another list of videos.
+  // Home loads all the groups once. Clicking a chip needs no new request.
   useEffect(() => {
     let active = true;
+
     async function loadVideos() {
       try {
         const videos = await fetchHomeHighlights();
@@ -47,23 +64,54 @@ function HomeHighlights({ chips }) {
         if (active) setError(true);
       }
     }
+
     loadVideos();
     return () => { active = false; };
   }, []);
 
-  const videos = groups ? groups[selected] : [];
+  const videos = groups?.[selected] || [];
   let videoCount = videos.length + ' videos';
   if (videos.length === 1) videoCount = '1 video';
   if (videos.length === 0) videoCount = 'No videos available for this filter.';
 
-  // 2. Screen (JSX) for the video list
-  function renderVideo(video) {
-    // A goal and a foul can share one video file. The event ID distinguishes them.
-    const eventId = video.event?.eventId ?? 'reel';
-    const key = video.videoPath + '-' + eventId;
-    return <HomeVideo key={key} video={video} />;
+  function chooseFilter(chip) {
+    setSelected(chip);
+    // Keep an error only while its video stays on screen.
+    if (!groups) return;
+    const nextVideos = groups[chip];
+    setFailedVideos(previous => previous.filter(video => nextVideos.includes(video)));
   }
 
+  // Home shows the two team names above each video.
+  function renderVideo(video) {
+    const { match, details, videoPath } = video;
+    // A goal and a foul can share the same video. Give each event its own key.
+    const videoKey = videoPath + '-' + (video.event?.eventId ?? 'reel');
+    const first = match.teams?.[0]?.teamName || 'Team A';
+    const second = match.teams?.[1]?.teamName || 'Team B';
+    const title = first + ' vs ' + second;
+    let label = 'Master Highlights';
+    if (details) label = details.label;
+    const failed = failedVideos.includes(video);
+
+    return (
+      <article key={videoKey} className="history-event">
+        <header>
+          <strong>{title}</strong>
+          {match.matchDate && <span>{new Date(match.matchDate).toLocaleDateString()}</span>}
+        </header>
+        <p><strong>{label}</strong>{details && <> · {details.player} · {details.team}</>}</p>
+        <FouledPlayer player={details?.fouledPlayer} />
+        {failed && <p>Video unavailable.</p>}
+        {!failed && (
+          <video controls playsInline preload="metadata" src={videoPath} aria-label={title + ' ' + label}
+            onError={() => setFailedVideos(previous => [...previous, video])} />
+        )}
+      </article>
+    );
+  }
+
+  // Home shows one button for each enabled filter.
   return (
     <main className="home-highlights">
       <style>{highlightsCss}</style>
@@ -77,7 +125,7 @@ function HomeHighlights({ chips }) {
       </header>
       <div className="summary-team-chips video-chips" role="group" aria-label="Filter highlights">
         {chips.map(chip => (
-          <button key={chip} type="button" aria-pressed={selected === chip} onClick={() => setSelected(chip)}>
+          <button key={chip} type="button" aria-pressed={selected === chip} onClick={() => chooseFilter(chip)}>
             {chip}
           </button>
         ))}
@@ -86,52 +134,22 @@ function HomeHighlights({ chips }) {
       {error && <p role="alert">Could not load highlights. <button onClick={() => window.location.reload()}>Try again</button></p>}
       {!error && !groups && <p role="status">Loading highlights…</p>}
       {groups && <p role="status">{videoCount}</p>}
-      <div className="history-event-list">{videos.map(renderVideo)}</div>
+      <div className="history-event-list">
+        {videos.map(renderVideo)}
+      </div>
     </main>
   );
 }
 
-// A master reel belongs to the whole match. An individual clip also has a player.
-function HomeVideo({ video }) {
-  const [failed, setFailed] = useState(false);
-  const { match, details, videoPath } = video;
-  const first = match.teams?.[0]?.teamName || 'Team A';
-  const second = match.teams?.[1]?.teamName || 'Team B';
-  const title = first + ' vs ' + second;
-  const label = details ? details.label : 'Master Highlights';
-  return (
-    <article className="history-event">
-      <header>
-        <strong>{title}</strong>
-        {match.matchDate && <span>{new Date(match.matchDate).toLocaleDateString()}</span>}
-      </header>
-      <p><strong>{label}</strong>{details && <> · {details.player} · {details.team}</>}</p>
-      <FouledPlayer player={details?.fouledPlayer} />
-      {failed ? <p>Video unavailable.</p> : (
-        <video controls playsInline preload="metadata" src={videoPath} aria-label={title + ' ' + label}
-          onError={() => setFailed(true)} />
-      )}
-    </article>
-  );
-}
-
-// The list shows the time next to the title. The detail screen puts it after the team.
-function playerLine(highlight, includeTime = false) {
-  const parts = [];
-  if (highlight.player) parts.push(highlight.player);
-  if (highlight.team) parts.push(highlight.team);
-  if (includeTime && highlight.time) parts.push(highlight.time);
-  return parts.join(' · ');
-}
-
-// The list passes the clicked highlight to the detail screen in navigation state.
-function MatchClips({ matchId, batchId }) {
-  // 1. Logic for a single match
+// Match History sends a match ID for one upload or a batch ID for several clips.
+function SavedHighlights({ matchId, batchId }) {
   const navigate = useNavigate();
-  const [highlights, setHighlights] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [highlights, setHighlights] = useState(null);
+  const loading = highlights === null;
 
   useEffect(() => {
+    let active = true;
+
     async function loadHighlights() {
       try {
         const items = await fetchHighlights(matchId, batchId);
@@ -141,22 +159,40 @@ function MatchClips({ matchId, batchId }) {
           const type = item.type.charAt(0).toUpperCase() + item.type.slice(1);
           visibleHighlights.push({ ...item, type });
         }
-        setHighlights(visibleHighlights);
+        if (active) setHighlights(visibleHighlights);
+//         const goals = [];
+// const fouls = [];
+// const others = [];
+
+// for (const video of visibleHighlights) {
+
+//   if (video.type === 'Goal') {
+//     goals.push(video);
+//   }
+//   else if (video.type === 'Foul') {
+//     fouls.push(video);
+//   }
+//   else {
+//     others.push(video);
+//   }
+// }
+
+// const orderedVideos = goals.concat(fouls, others);
+
+// if (active) {
+//   setHighlights(orderedVideos);
+// }
       } catch (error) {
         console.error('Error loading highlights:', error);
-        setHighlights([]);
-      } finally {
-        setLoading(false);
+        if (active) setHighlights([]);
       }
     }
+
     loadHighlights();
+    return () => { active = false; };
   }, [matchId, batchId]);
 
-  function openHighlight(highlight) {
-    navigate('/expanded', { state: { highlight } });
-  }
-
-  // 2. Screen (JSX) for a single match and its clips
+  // Click a match clip to open its detail page.
   function renderHighlight(highlight) {
     const eventName = highlight.type || 'Event';
     let time = '';
@@ -168,7 +204,7 @@ function MatchClips({ matchId, batchId }) {
       <div
         key={highlight.id}
         style={listStyles.highlightCard}
-        onClick={() => openHighlight(highlight)}
+        onClick={() => navigate('/expanded', { state: { highlight } })}
       >
         <div style={listStyles.cardHeaderRow}>
           <div style={listStyles.cardTitle}>
@@ -211,33 +247,8 @@ function MatchClips({ matchId, batchId }) {
     );
   }
 
-  function renderList() {
-    if (loading) {
-      return (
-        <div style={listStyles.emptyState}>
-          <p style={listStyles.loadingText}>Loading highlights from database...</p>
-        </div>
-      );
-    }
-    if (highlights.length > 0) return highlights.map(renderHighlight);
-
-    return (
-      <div style={listStyles.emptyState}>
-        <p style={listStyles.emptyTitle}>
-          No highlights found
-        </p>
-        <p style={listStyles.emptyText}>
-          Upload and analyze a match to see highlights here
-        </p>
-        <button style={listStyles.uploadCTA} onClick={() => navigate('/upload')}>
-          Upload Video
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <div style={listStyles.container}>
+    <div key="match" style={listStyles.container}>
       <div style={listStyles.header}>
         <button style={listStyles.headerButton} onClick={() => navigate('/upload')}>
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={AppColors.textPrimary} strokeWidth="2">
@@ -261,14 +272,29 @@ function MatchClips({ matchId, batchId }) {
             <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
           </svg>
           <span style={listStyles.summaryLabel}>
-            AI-POWERED • {highlights.length} EVENTS DETECTED
+            AI-POWERED • {highlights?.length || 0} EVENTS DETECTED
           </span>
         </div>
       </div>
 
       {/* Highlights list */}
-      <div style={listStyles.highlightsList}>{renderList()}</div>
-
+      <div style={listStyles.highlightsList}>
+        {loading && (
+          <div style={listStyles.emptyState}>
+            <p style={listStyles.loadingText}>Loading highlights from database...</p>
+          </div>
+        )}
+        {!loading && highlights.length === 0 && (
+          <div style={listStyles.emptyState}>
+            <p style={listStyles.emptyTitle}>No highlights found</p>
+            <p style={listStyles.emptyText}>Upload and analyze a match to see highlights here</p>
+            <button style={listStyles.uploadCTA} onClick={() => navigate('/upload')}>
+              Upload Video
+            </button>
+          </div>
+        )}
+        {!loading && highlights.map(renderHighlight)}
+      </div>
     </div>
   );
 }
@@ -291,6 +317,8 @@ function ExpandedHighlightView() {
 
   const rawPath = highlight.videoPath || highlight.VideoPath || highlight.annotated_video || highlight.video_path;
   const videoUrl = resolveVideoUrl(rawPath);
+  const hasVideo = Boolean(videoUrl);
+  const showNotice = Boolean(highlight.scoreNotice);
   const playerDetails = playerLine(highlight, true);
   const homeCode = highlight.teamHome?.substring(0, 3).toUpperCase() || 'RMA';
   const awayCode = highlight.teamAway?.substring(0, 3).toUpperCase() || 'BAR';
@@ -319,7 +347,7 @@ function ExpandedHighlightView() {
 
       <div style={detailStyles.videoPlayer}>
         <div style={detailStyles.videoContainer}>
-          {videoUrl ? (
+          {hasVideo && (
             <video
               key={videoUrl}
               src={videoUrl}
@@ -331,7 +359,8 @@ function ExpandedHighlightView() {
             >
               Your browser does not support video playback.
             </video>
-          ) : (
+          )}
+          {!hasVideo && (
             <div style={detailStyles.noVideoFallback}>
               <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth="1.5">
                 <polygon points="5 3 19 12 5 21 5 3"></polygon>
@@ -356,17 +385,22 @@ function ExpandedHighlightView() {
             <FouledPlayer player={highlight.fouledPlayer} />
           </div>
           <div style={detailStyles.scoreBoxes}>
-            <ClipScore notice={highlight.scoreNotice}>
-              <div style={detailStyles.scoreBox}>
-                <span style={detailStyles.scoreTeam}>{homeCode}</span>
-                <span style={detailStyles.scoreValue}>{highlight.scoreHome ?? '—'}</span>
-              </div>
-              <div style={detailStyles.scoreDivider}></div>
-              <div style={detailStyles.scoreBox}>
-                <span style={detailStyles.scoreTeam}>{awayCode}</span>
-                <span style={detailStyles.scoreValue}>{highlight.scoreAway ?? '—'}</span>
-              </div>
-            </ClipScore>
+            {showNotice && (
+              <span style={detailStyles.scoreNotice}>{highlight.scoreNotice}</span>
+            )}
+            {!showNotice && (
+              <>
+                <div style={detailStyles.scoreBox}>
+                  <span style={detailStyles.scoreTeam}>{homeCode}</span>
+                  <span style={detailStyles.scoreValue}>{highlight.scoreHome ?? '—'}</span>
+                </div>
+                <div style={detailStyles.scoreDivider}></div>
+                <div style={detailStyles.scoreBox}>
+                  <span style={detailStyles.scoreTeam}>{awayCode}</span>
+                  <span style={detailStyles.scoreValue}>{highlight.scoreAway ?? '—'}</span>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -512,6 +546,8 @@ const listStyles = {
   },
   cardTitle: {
     flex: 1,
+    minWidth: 0,
+    overflowWrap: 'anywhere',
   },
   cardEvent: {
     fontFamily: FontFamily,
@@ -645,9 +681,13 @@ const detailStyles = {
     boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
     display: 'flex',
     justifyContent: 'space-between',
+    gap: '12px',
+    flexWrap: 'wrap',
   },
   eventInfo: {
     flex: 1,
+    minWidth: 0,
+    overflowWrap: 'anywhere',
   },
   aiBadge: {
     display: 'inline-flex',
@@ -670,6 +710,7 @@ const detailStyles = {
     fontSize: '14px',
     color: AppColors.textSecondary,
   },
+  scoreNotice: { fontSize: 14, textAlign: 'center', fontWeight: 600 },
   scoreBoxes: {
     display: 'flex',
     flexDirection: 'column',
@@ -790,10 +831,11 @@ const detailStyles = {
     padding: '16px',
     display: 'flex',
     gap: '12px',
+    flexWrap: 'wrap',
   },
   actionButton: {
-    flex: 1,
-    height: '48px',
+    flex: '1 1 128px',
+    minHeight: '48px',
     backgroundColor: AppColors.white,
     borderRadius: '24px',
     border: '1px solid #e0e0e0',
@@ -803,8 +845,8 @@ const detailStyles = {
     gap: '6px',
   },
   actionButtonPrimary: {
-    flex: 1,
-    height: '48px',
+    flex: '1 1 128px',
+    minHeight: '48px',
     backgroundColor: AppColors.primary,
     borderRadius: '24px',
     display: 'flex',
@@ -836,11 +878,30 @@ const highlightsCss = `
 .home-highlights .history-event { background: white; }
 .home-highlights .history-event header { flex-wrap: wrap; gap: 6px 12px; }
 .home-highlights .history-event header span { color: #526056; font-size: 12px; }
+/* One video per row on phones. Wider screens have space for two. */
+@media (min-width: 740px) {
+  .home-highlights .history-event-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 520px) {
-  .home-highlights .video-chips:has(button:nth-child(4)) {
+  .home-highlights { padding: 12px 12px 20px; }
+  .home-highlights > header { grid-template-columns: 44px 1fr 44px; }
+  .home-highlights > header a { min-height: 44px; min-width: 44px; }
+  .home-highlights .video-chips {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    padding: 12px 0;
   }
+  .home-highlights .video-chips:has(button:nth-child(4)) {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .home-highlights .video-chips button { min-height: 44px; padding: 8px 5px; }
+  .home-highlights > p { margin-bottom: 12px; }
+  .home-highlights .history-event header { gap: 2px 8px; }
+}
+@media (max-height: 480px) {
+  .home-highlights .video-chips { position: static; }
 }
 `;
 // #endregion

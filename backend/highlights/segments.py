@@ -51,7 +51,7 @@ CLIP_EVENT_TYPES = frozenset(
 # the most important events are placed first.
 EVENT_PRIORITY = ("goal", "penalty", "red_card", "yellow_card", "foul", "shot", "cross")
 
-LEAD_MIN_SECONDS = 2.0
+LEAD_MIN_SECONDS = 2.0 # cha
 LEAD_DEFAULT_SECONDS = 5.0
 LEAD_MAX_SECONDS = 6.0
 TAIL_MIN_SECONDS = 1.5
@@ -64,6 +64,10 @@ MERGE_GAP_SECONDS = 1.0
 # Owner rule: a highlight clip is at most 10 seconds.
 MAX_CLIP_SECONDS = 10.0
 
+# LEAD_DEFAULT_SECONDS = 8.0
+# TAIL_DEFAULT_SECONDS = 7.0
+# GOAL_TAIL_DEFAULT_SECONDS = 7.0  change on this will increase the highloghts
+# MAX_CLIP_SECONDS = 15.0
 
 def _priority(event_type: str) -> int:
     return EVENT_PRIORITY.index(event_type) if event_type in EVENT_PRIORITY else len(EVENT_PRIORITY)

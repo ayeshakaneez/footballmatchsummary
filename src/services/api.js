@@ -1,190 +1,88 @@
 import { goalOrFoulDetails, isEventVisible, highlightForScreen } from './eventVisibility.js';
 
-// Look up the function your screen calls. Each request shows the method and the Python route.
-// GET reads, POST sends data, PUT adds a favorite and DELETE removes something.
-const hostname = typeof window === 'undefined' ? 'localhost' : window.location.hostname;
-const server = import.meta.env?.VITE_API_BASE_URL || 'http://' + hostname + ':8001';
-const API_BASE = server.endsWith('/') ? server.slice(0, -1) : server;
+// The browser opens the frontend. The Python API normally runs on port 8001.
+let hostname = 'localhost';
+if (typeof window !== 'undefined') hostname = window.location.hostname;
+let API_BASE = import.meta.env?.VITE_API_BASE_URL || 'http://' + hostname + ':8001';
+if (API_BASE.endsWith('/')) API_BASE = API_BASE.slice(0, -1);
 
-// #region Sign In, Sign Up and Favorites
-// Accounts — routers/users.py
-export function signIn(credentials) {
-  return request('POST', '/api/users/login', { data: credentials });
+// #region Common requests
+// Each function below supplies the path and the HTTP method.
+async function request(path, method, options = {}) {
+  const response = await fetch(API_BASE + path, { method, ...options });
+  return readResponse(response);
 }
 
-export function signUp(user) {
-  return request('POST', '/api/users/register', { data: user });
+// Use this for form fields sent as JSON. Videos and photos use FormData.
+function postJson(path, fields) {
+  return request(path, 'POST', {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(fields),
+  });
 }
 
-export function signOut(token) {
-  return request('POST', '/api/users/logout', { token });
-}
-
-// The server chooses the guest list when sign-in is off. Only personal lists need a token.
-export function fetchFavorites(token, signal) {
-  return request('GET', '/api/favorites', { token, signal });
-}
-
-export function addFavorite(cardId, token) {
-  return request('PUT', '/api/favorites/' + encodeURIComponent(cardId), { token });
-}
-
-export function removeFavorite(cardId, token) {
-  return request('DELETE', '/api/favorites/' + encodeURIComponent(cardId), { token });
-}
-// #endregion
-
-// #region Teams, feature flags and player photos — teams.py, features.py and players.py
-export function fetchTeams(signal) {
-  return request('GET', '/api/teams', { signal });
-}
-
-export function fetchPlayerTeams() {
-  return request('GET', '/api/players/roster-teams');
-}
-
-export function fetchFeatures(signal) {
-  return request('GET', '/api/features', { signal });
-}
-
-export function fetchRoster(signal) {
-  return request('GET', '/api/players/roster', { signal });
-}
-
-function playerPhotosPath(playerId) {
-  return '/api/players/' + encodeURIComponent(playerId) + '/reference-images';
-}
-
-export function fetchPlayerPhotos(playerId) {
-  return request('GET', playerPhotosPath(playerId));
-}
-
-export function uploadPlayerPhotos(playerId, form) {
-  return request('POST', playerPhotosPath(playerId), { form });
-}
-
-export function deletePlayerPhoto(playerId, photoId) {
-  const path = playerPhotosPath(playerId) + '/' + encodeURIComponent(photoId);
-  return request('DELETE', path);
-}
-// #endregion
-
-// #region Processing and team confirmation
-// Video analysis — routers/processing.py
-export function getJobStatus(jobId, signal) {
-  return request('GET', '/api/processing/status/' + encodeURIComponent(jobId), { signal });
-}
-
-export function confirmTeams(jobId, names) {
-  const path = '/api/processing/confirm-teams/' + encodeURIComponent(jobId);
-  return request('POST', path, { data: names });
-}
-
-export async function getJobResult(jobId, signal) {
-  const data = await request('GET', '/api/processing/result/' + encodeURIComponent(jobId), { signal });
-  if (!data.result) throw new Error('The backend returned no analysis result.');
-  return data.result;
-}
-
-// Multiple videos — routers/batches.py
-function batchPath(batchId) {
-  return '/api/batches/' + encodeURIComponent(batchId);
-}
-
-export function getBatchStatus(batchId, signal) {
-  return request('GET', batchPath(batchId), { signal });
-}
-
-export function updateChunk(batchId, chunkId, action, data) {
-  const path = batchPath(batchId) + '/chunks/' + encodeURIComponent(chunkId) + '/' + action;
-  return request('POST', path, { data });
-}
-
-export function retryBatchHighlight(batchId) {
-  return request('POST', batchPath(batchId) + '/retry-highlight');
-}
-
-export function fetchBatchMatchSummary(batchId, signal) {
-  return request('GET', batchPath(batchId) + '/match', { signal });
-}
-// #endregion
-
-// #region Match Summary and deletion
-// Saved matches and summaries in routers/processing.py. Deletion uses routers/history.py.
-function matchPath(matchId) {
-  return '/api/matches/' + encodeURIComponent(matchId);
-}
-
-export function deleteMatch(match) {
-  if (match.batchId) {
-    return request('DELETE', batchPath(match.batchId));
-  }
-  const id = match.matchId || match.M_id;
-  if (!id) throw new Error('This card has no match ID.');
-  return request('DELETE', matchPath(id));
-}
-
-export async function fetchMatchSummary(matchId) {
+// fetch() sends the request. This reads its JSON and reports any HTTP error to the screen.
+async function readResponse(response) {
+  let data = {};
   try {
-    return await request('GET', matchPath(matchId));
+    data = await response.json();
   } catch {
-    // A freshly completed upload can still display its live result.
-    return null;
+    // A successful delete may have no response body.
   }
-}
+  if (response.ok) return data;
 
-function writtenSummaryPath(matchId, batchId, team) {
-  const match = batchId ? batchPath(batchId) : matchPath(matchId);
-  let path = match + '/written-summary';
-  if (team) path += '?team=' + encodeURIComponent(team);
-  return path;
-}
-
-// GET reads the saved paragraph. POST asks Gemma to write a new one.
-export function fetchSavedWrittenSummary(matchId, batchId, signal, team = '') {
-  return request('GET', writtenSummaryPath(matchId, batchId, team), { signal });
-}
-
-export function fetchWrittenSummary(matchId, batchId, signal, team = '') {
-  return request('POST', writtenSummaryPath(matchId, batchId, team), { signal });
+  // FastAPI reports a message or a list of invalid fields.
+  let message = data.detail || data.message || 'Backend request failed (' + response.status + ').';
+  if (Array.isArray(data.detail)) {
+    const messages = [];
+    for (const field of data.detail) messages.push(field.msg);
+    message = messages.join('; ');
+  }
+  const error = new Error(message);
+  error.status = response.status;
+  throw error;
 }
 // #endregion
 
-// #region Home and Match History
-// History is shared. Both guests and signed-in users request the same list without user_id.
+// #region Match History and Home — processing.py
+function fetchHistory() {
+  return request('/api/history', 'GET');
+}
+
 export async function fetchAllMatches() {
-  const matches = await request('GET', '/api/history');
-  // Start all requests together. Promise.all keeps them in history order.
-  const requests = matches.map(loadHistoryCard);
-  const cards = await Promise.all(requests);
+  const matches = await fetchHistory();
+  // Start one request per match. A match might be deleted while History loads.
+  const cardRequests = [];
+  for (const match of matches) {
+    const requestForCard = loadMatchCard(match, { skipDeleted: true });
+    cardRequests.push(requestForCard);
+  }
+
+  // Wait for every reply, then keep the cards in the original order.
+  const cards = await Promise.all(cardRequests);
   return cards.filter(card => card !== null);
 }
 
-// Another tab can delete a match while History is loading.
-async function loadHistoryCard(match) {
-  try {
-    return await loadMatchCard(match);
-  } catch (error) {
-    if (error.status === 404) return null;
-    throw error;
-  }
-}
-
 export async function fetchLatestMatch() {
-  const matches = await request('GET', '/api/history');
+  const matches = await fetchHistory();
   if (matches.length === 0) return null;
   return loadMatchCard(matches[0]);
 }
 
-// Turn one saved match or batch into one card for Home, History and Performance.
-async function loadMatchCard(match) {
-  let summary;
-  if (match.batchId) {
-    summary = await fetchBatchMatchSummary(match.batchId);
-  } else {
-    summary = await request('GET', matchPath(match.matchId));
-  }
-  // Match each score to the correct team, even if SQL returns a different order.
+// A batch has a single summary shared by all its clips.
+function matchPath(matchId, batchId) {
+  if (batchId) return '/api/batches/' + encodeURIComponent(batchId) + '/match';
+  return '/api/matches/' + encodeURIComponent(matchId);
+}
+
+async function loadMatchCard(match, options = {}) {
+  const path = matchPath(match.matchId, match.batchId);
+  const response = await fetch(API_BASE + path, { method: 'GET' });
+  // A match can be deleted in another tab while the list is loading.
+  if (options.skipDeleted && response.status === 404) return null;
+  const summary = await readResponse(response);
+
+  // Put the scores in the same order as the teams on the card.
   const scores = [];
   const plays = summary.play || [];
   for (const team of summary.teams || []) {
@@ -196,6 +94,153 @@ async function loadMatchCard(match) {
   const eventCount = events.filter(isEventVisible).length;
   return { ...match, ...summary, play: scores, eventCount };
 }
+
+export function deleteMatch(match) {
+  if (match.batchId) {
+    return request('/api/batches/' + encodeURIComponent(match.batchId), 'DELETE');
+  }
+
+  const id = match.matchId || match.M_id;
+  if (!id) throw new Error('This card has no match ID.');
+  return request('/api/matches/' + encodeURIComponent(id), 'DELETE');
+}
+// #endregion
+
+// #region Sign In, Sign Up and Favorites — users.py and favorites.py
+export function signIn(credentials) {
+  return postJson('/api/users/login', credentials);
+}
+
+export function signUp(user) {
+  return postJson('/api/users/register', user);
+}
+
+// Signed-in requests send a token. Guest favorites use no login header.
+function loginHeaders(token) {
+  if (token) return { Authorization: 'Bearer ' + token };
+}
+export function signOut(token) {
+  return request('/api/users/logout', 'POST', { headers: loginHeaders(token) });
+}
+
+export function fetchFavorites(token, signal) {
+  return request('/api/favorites', 'GET', { headers: loginHeaders(token), signal });
+}
+
+export function addFavorite(cardId, token) {
+  const path = '/api/favorites/' + encodeURIComponent(cardId);
+  return request(path, 'PUT', { headers: loginHeaders(token) });
+}
+
+export function removeFavorite(cardId, token) {
+  const path = '/api/favorites/' + encodeURIComponent(cardId);
+  return request(path, 'DELETE', { headers: loginHeaders(token) });
+}
+// #endregion
+
+// #region Teams, feature flags and player photos — teams.py, features.py and players.py
+export function fetchTeams(signal) {
+  return request('/api/teams', 'GET', { signal });
+}
+
+export function fetchPlayerTeams() {
+  return request('/api/players/roster-teams', 'GET');
+}
+
+export function fetchFeatures(signal) {
+  return request('/api/features', 'GET', { signal });
+}
+
+export function fetchRoster(signal) {
+  return request('/api/players/roster', 'GET', { signal });
+}
+
+function playerPhotosPath(playerId) {
+  return '/api/players/' + encodeURIComponent(playerId) + '/reference-images';
+}
+
+export function fetchPlayerPhotos(playerId) {
+  return request(playerPhotosPath(playerId), 'GET');
+}
+
+export function uploadPlayerPhotos(playerId, form) {
+  return request(playerPhotosPath(playerId), 'POST', { body: form });
+}
+
+export function deletePlayerPhoto(playerId, photoId) {
+  const path = playerPhotosPath(playerId) + '/' + encodeURIComponent(photoId);
+  return request(path, 'DELETE');
+}
+// #endregion
+
+// #region Processing and team confirmation — processing.py
+export function getJobStatus(jobId, signal) {
+  return request('/api/processing/status/' + encodeURIComponent(jobId), 'GET', { signal });
+}
+
+export function confirmTeams(jobId, names) {
+  return postJson('/api/processing/confirm-teams/' + encodeURIComponent(jobId), names);
+}
+
+export async function getJobResult(jobId, signal) {
+  const path = '/api/processing/result/' + encodeURIComponent(jobId);
+  const data = await request(path, 'GET', { signal });
+  if (!data.result) throw new Error('The backend returned no analysis result.');
+  return data.result;
+}
+
+// Multiple videos — batches.py
+export function getBatchStatus(batchId, signal) {
+  return request('/api/batches/' + encodeURIComponent(batchId), 'GET', { signal });
+}
+
+export function updateChunk(batchId, chunkId, action, data) {
+  const batch = '/api/batches/' + encodeURIComponent(batchId);
+  const path = batch + '/chunks/' + encodeURIComponent(chunkId) + '/' + action;
+  // Retry and exclude send no fields. Team confirmation sends names.
+  if (data === undefined) return request(path, 'POST');
+  return postJson(path, data);
+}
+
+export function retryBatchHighlight(batchId) {
+  const path = '/api/batches/' + encodeURIComponent(batchId) + '/retry-highlight';
+  return request(path, 'POST');
+}
+// #endregion
+
+// #region Match Summary — processing.py and batches.py
+export function fetchBatchMatchSummary(batchId, signal) {
+  return request(matchPath(null, batchId), 'GET', { signal });
+}
+
+export async function fetchMatchSummary(matchId) {
+  try {
+    return await request(matchPath(matchId), 'GET');
+  } catch {
+    // A freshly completed upload can still display its live result.
+    return null;
+  }
+}
+
+function writtenSummaryPath(matchId, batchId, team) {
+  let path;
+  if (batchId) path = '/api/batches/' + encodeURIComponent(batchId);
+  else path = '/api/matches/' + encodeURIComponent(matchId);
+  path += '/written-summary';
+  if (team) path += '?team=' + encodeURIComponent(team);
+  return path;
+}
+
+// GET reads the saved paragraph. POST asks Gemma to write a new one.
+export function fetchSavedWrittenSummary(matchId, batchId, signal, team = '') {
+  const path = writtenSummaryPath(matchId, batchId, team);
+  return request(path, 'GET', { signal });
+}
+
+export function fetchWrittenSummary(matchId, batchId, signal, team = '') {
+  const path = writtenSummaryPath(matchId, batchId, team);
+  return request(path, 'POST', { signal });
+}
 // #endregion
 
 // #region Highlights
@@ -204,7 +249,7 @@ export function resolveVideoUrl(rawPath) {
   let clean = String(rawPath).replace(/\\/g, '/');
   if (clean.startsWith('http://') || clean.startsWith('https://')) return clean;
   if (!clean.startsWith('/')) clean = '/' + clean;
-  return `${API_BASE}${clean}`;
+  return API_BASE + clean;
 }
 
 // Events can share a reel. Older matches use their individual clips in order.
@@ -242,6 +287,8 @@ export async function fetchHomeHighlights() {
       if (details.label === 'Foul') groups.Fouls.push(clip);
     }
   }
+  // groups.All = groups.Goals.concat(groups.Fouls);
+
   return groups;
 }
 
@@ -280,7 +327,8 @@ export async function fetchHighlights(matchId, batchId) {
 // Video upload. Add new fields in UploadScreen.jsx. This sends the form unchanged.
 export async function uploadVideo(form, onAccepted) {
   const key = accountKey();
-  if (getActiveAnalysis() || transfers.get(key)?.type === 'uploading') return;
+  if (getActiveAnalysis()) return;
+  if (transfers.get(key)?.type === 'uploading') return;
 
   // One video starts a job. Multiple videos start one batch.
   let path = '/api/processing/submit-file';
@@ -325,44 +373,6 @@ export async function uploadVideo(form, onAccepted) {
     transfers.set(key, { type: 'error', message: error.message || 'Upload failed.' });
     notify();
   }
-}
-// #endregion
-
-// #region Send requests and read the response
-// Shared network code. The functions above choose the URL and the fields.
-async function request(method, path, options = {}) {
-  const settings = { method, signal: options.signal };
-
-  // Sign In and team confirmation send JSON. Player photos send FormData.
-  if (options.data !== undefined) {
-    settings.headers = { 'Content-Type': 'application/json' };
-    settings.body = JSON.stringify(options.data);
-  }
-  if (options.form) settings.body = options.form;
-  if (options.token) {
-    settings.headers = settings.headers || {};
-    settings.headers.Authorization = 'Bearer ' + options.token;
-  }
-
-  const response = await fetch(API_BASE + path, settings);
-  let data = {};
-  try {
-    data = await response.json();
-  } catch {
-    // A successful delete may have no response body.
-  }
-  if (response.ok) return data;
-
-  // FastAPI reports a message or a list of invalid fields.
-  let message = data.detail || data.message || 'Backend request failed (' + response.status + ').';
-  if (Array.isArray(data.detail)) {
-    const messages = [];
-    for (const field of data.detail) messages.push(field.msg);
-    message = messages.join('; ');
-  }
-  const error = new Error(message);
-  error.status = response.status;
-  throw error;
 }
 // #endregion
 
@@ -462,7 +472,8 @@ function sendVideoForm(path, form, onProgress, signal) {
         return;
       }
       if (xhr.status < 200 || xhr.status >= 300) {
-        const message = typeof data?.detail === 'string' ? data.detail : 'Upload failed.';
+        let message = 'Upload failed.';
+        if (typeof data?.detail === 'string') message = data.detail;
         reject(new Error(message));
         return;
       }

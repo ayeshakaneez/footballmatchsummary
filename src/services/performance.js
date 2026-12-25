@@ -1,3 +1,4 @@
+// Start with getPerformance for one match or getHistoryRecords for all saved matches.
 // Typing "dembele" also finds "Dembélé".
 export function searchName(name) {
   const lowercase = (name || '').trim().toLowerCase();
@@ -18,19 +19,24 @@ function readPlayer(match, person, event = {}) {
   if (person?.playId != null) {
     play = match.play?.find(row => row.playId === person.playId);
   }
-  return {
-    playerId,
-    name: person?.detectedPlayerName || event.playerName || player?.name || 'Unidentified',
-    number: person?.detectedJerseyNo ?? event.jerseyNumber ?? player?.jerseyNo,
-    teamId: play?.teamId ?? player?.teamId,
-    teamName: person?.teamName || event.teamName || 'Unassigned',
-  };
+  // Prefer the match-day name and shirt. Fall back to the event, then the roster.
+  let name = person?.detectedPlayerName || event.playerName;
+  if (!name) name = player?.name || 'Unidentified';
+
+  let number = person?.detectedJerseyNo;
+  if (number == null) number = event.jerseyNumber;
+  if (number == null) number = player?.jerseyNo;
+
+  const teamId = play?.teamId ?? player?.teamId;
+  const teamName = person?.teamName || event.teamName || 'Unassigned';
+  return { playerId, name, number, teamId, teamName };
 }
 
 // Find a player's row, or start their counts at zero.
 function playerRow(players, team, player) {
   // Shirt numbers can change between uploads. The saved player ID stays the same.
-  const key = player.playerId ?? searchName(team.name + '/' + player.name);
+  let key = player.playerId;
+  if (key == null) key = searchName(team.name + '/' + player.name);
   const existing = players.find(item => item.key === key && item.team === team.name);
   if (existing) return existing;
 
@@ -59,6 +65,7 @@ function findTeam(teams, player) {
 export function getPerformance(match, includeAssisters = false, splitByTeam = false) {
   const players = [];
   const teams = [];
+  const occurrences = match.occurBy || [];
   for (const team of match.teams || []) {
     teams.push({ name: team.teamName, teamId: team.teamId, goals: 0, fouls: 0 });
   }
@@ -66,13 +73,17 @@ export function getPerformance(match, includeAssisters = false, splitByTeam = fa
   for (const event of match.events || []) {
     // 1. Choose which player gets credit for this event.
     let role;
-    if (event.eventType === 'goal') role = 'scorer';
-    else if (event.eventType === 'foul') role = 'fouler';
-    else continue;
+    if (event.eventType === 'goal') {
+      role = 'scorer';
+    } else if (event.eventType === 'foul') {
+      role = 'fouler';
+    } else {
+      continue; // Other events, such as passes, do not affect these totals.
+    }
 
-    const people = (match.occurBy || []).filter(row => row.eventId === event.eventId);
+    const people = occurrences.filter(row => row.eventId === event.eventId);
     let person = people.find(row => row.role === role);
-    if (!person && people.length === 1 && !people[0].role) person = people[0];
+    if (people.length === 1 && !people[0].role) person = people[0];
 
     // 2. Older uploads can store the name directly on the event.
     // If only the victim or assister is known, leave the scorer or fouler unknown.
@@ -83,17 +94,18 @@ export function getPerformance(match, includeAssisters = false, splitByTeam = fa
     if (!teams.includes(team)) teams.push(team);
 
     // 3. Edit here to change what counts toward the player and team totals.
-    const row = playerRow(players, team, player);
+    const playerTotals = playerRow(players, team, player);
     if (event.eventType === 'foul') {
-      row.fouls++;
+      playerTotals.fouls++;
       team.fouls++;
-    } else {
-      row.goals++;
-      team.goals++;
+      continue;
     }
 
-    // 4. An assist adds to one player's record. The goal already counted above.
-    if (event.eventType !== 'goal' || !includeAssisters) continue;
+    playerTotals.goals++;
+    team.goals++;
+
+    // 4. Only a goal can have an assister. The team already got its goal above.
+    if (!includeAssisters) continue;
     const assist = people.find(person => person.role === 'assister');
     if (!assist) continue;
     const helper = readPlayer(match, assist);
@@ -154,9 +166,7 @@ export function sameNameRecord(selected, players) {
       seenMatches.add(id);
       combined.matches.push(match);
     }
-    combined.goals += record.goals;
-    combined.fouls += record.fouls;
-    combined.assists += record.assists;
+    addTotals(combined, record);
   }
   combined.matches.sort((a, b) => new Date(b.date) - new Date(a.date));
   return combined;
@@ -179,7 +189,7 @@ function addMatch(records, key, row, match) {
   addTotals(record, row);
 
   // Two events in this match may have saved the same player with and without an ID.
-  const previous = record.matches.at(-1);
+  const previous = record.matches[record.matches.length - 1];
   const previousId = previous?.batchId || previous?.matchId;
   const matchKey = match.batchId || match.matchId;
   if (matchKey != null && previousId === matchKey) {
@@ -187,11 +197,12 @@ function addMatch(records, key, row, match) {
     if (previous.number == null) previous.number = row.number;
     return record;
   }
+  const teamNames = (match.teams || []).map(team => team.teamName);
   record.matches.push({
     matchId: match.matchId,
     batchId: match.batchId,
     date: match.matchDate,
-    title: (match.teams || []).map(team => team.teamName).join(' vs ') || 'Saved match',
+    title: teamNames.join(' vs ') || 'Saved match',
     number: row.number,
     goals: row.goals,
     fouls: row.fouls,
@@ -200,53 +211,30 @@ function addMatch(records, key, row, match) {
   return record;
 }
 
-// The player dropdown can show a second total for each team they played for.
-function addPlayerTeamMatch(record, player, match) {
-  if (player.team === 'Unassigned') return;
-  if (!record.byTeam) record.byTeam = [];
-  const teamName = searchName(player.team);
-  const existing = record.byTeam.find(row => searchName(row.team) === teamName);
-
-  // A later match can tell us the ID of a team first saved by name.
-  if (existing?.key === teamName && player.teamId != null) {
-    existing.key = player.teamId;
-  }
-  const teamKey = player.teamId ?? existing?.key ?? teamName;
-  addMatch(record.byTeam, teamKey, player, match);
-  if (record.byTeam.length > 1) record.team = 'All teams';
-}
-
-// Only connect an old name-only entry when one ID matches that name and team.
-function findPlayerIds(results) {
-  const ids = new Map();
-  for (const result of results) {
-    for (const player of result.players) {
-      if (player.playerId == null || player.team === 'Unassigned') continue;
-      const label = searchName(player.team + '/' + player.name);
-      if (!ids.has(label)) {
-        ids.set(label, player.playerId);
-      } else if (ids.get(label) !== player.playerId) {
-        // Two players share this name and team. We cannot pick an ID safely.
-        ids.set(label, null);
-      }
-    }
-  }
-  return ids;
-}
-
+// PerformanceScreen calls this once after loading the saved matches.
 export function getHistoryRecords(matches, includeAssisters = false, splitByTeam = false, matchByName = false) {
-  // 1. Count each match separately so we can also display the breakdown.
+  // 1. Count each match and remember which player ID belongs to each team and name.
   const results = [];
+  const idsByTeamAndName = new Map();
   for (const match of matches) {
     const counts = getPerformance(match, includeAssisters, splitByTeam);
     results.push({ match, players: counts.players, teams: counts.teams });
+
+    for (const player of counts.players) {
+      if (player.playerId == null || player.team === 'Unassigned') continue;
+      const label = searchName(player.team + '/' + player.name);
+      if (!idsByTeamAndName.has(label)) {
+        idsByTeamAndName.set(label, player.playerId);
+      } else if (idsByTeamAndName.get(label) !== player.playerId) {
+        // Two IDs share this name and team. Leave older name-only events separate.
+        idsByTeamAndName.set(label, null);
+      }
+    }
   }
 
   // 2. Combine matches into one row per team and one row per player.
   const players = [];
   const teams = [];
-  const groupByName = splitByTeam && matchByName;
-  const idsByTeamAndName = findPlayerIds(results);
   for (const result of results) {
     const match = result.match;
     for (const team of result.teams) {
@@ -258,11 +246,30 @@ export function getHistoryRecords(matches, includeAssisters = false, splitByTeam
       if (player.name === 'Unidentified') continue;
 
       // Use the player's ID unless full-name matching links club and national records.
-      let key = idsByTeamAndName.get(player.key) ?? player.key;
-      if (groupByName) key = searchName(player.name);
-
+      let key = player.key;
+      const knownId = idsByTeamAndName.get(key);
+      if (splitByTeam && matchByName) {
+        key = searchName(player.name);
+      } else if (knownId != null) {
+        key = knownId;
+      }
       const record = addMatch(players, key, player, match);
-      if (splitByTeam) addPlayerTeamMatch(record, player, match);
+
+      // The team filter needs a separate total for each team this player represented.
+      if (!splitByTeam || player.team === 'Unassigned') continue;
+      if (!record.byTeam) record.byTeam = [];
+      const teamName = searchName(player.team);
+      const existing = record.byTeam.find(row => searchName(row.team) === teamName);
+
+      // A later match can tell us the ID of a team first saved by name.
+      if (existing?.key === teamName && player.teamId != null) {
+        existing.key = player.teamId;
+      }
+      let teamKey = teamName;
+      if (existing?.key != null) teamKey = existing.key;
+      if (player.teamId != null) teamKey = player.teamId;
+      addMatch(record.byTeam, teamKey, player, match);
+      if (record.byTeam.length > 1) record.team = 'All teams';
     }
   }
 

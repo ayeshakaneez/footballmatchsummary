@@ -8,17 +8,8 @@ import { cancelTransfer, getUploadState, uploadVideo, watchUpload } from '../ser
 const MAX_VIDEOS = 20;
 const MAX_GB_PER_VIDEO = 2;
 const BYTES_PER_MB = 1024 * 1024;
-
-function validUpload(files) {
-  if (files.length > MAX_VIDEOS) return false;
-
-  const maxBytesPerVideo = MAX_GB_PER_VIDEO * 1024 * BYTES_PER_MB;
-  for (const file of files) {
-    if (!/\.(mp4|mov|avi|mkv)$/i.test(file.name)) return false;
-    if (file.size > maxBytesPerVideo) return false;
-  }
-  return true;
-}
+const MAX_BYTES_PER_VIDEO = MAX_GB_PER_VIDEO * 1024 * BYTES_PER_MB;
+const fileRules = `Choose up to ${MAX_VIDEOS} MP4, MOV, AVI or MKV videos, each no larger than ${MAX_GB_PER_VIDEO} GB.`;
 
 function UploadScreen() {
   const navigate = useNavigate();
@@ -34,13 +25,13 @@ function UploadScreen() {
     return stopWatching;
   }, []);
 
-  const selectedFile = selectedFiles[0];
   const fileCount = selectedFiles.length;
-  let selectionLabel = selectedFile?.name;
-  let successMessage = `${selectedFile?.name} is ready for AI analysis.`;
-  if (fileCount > 1) {
-    selectionLabel = `${fileCount} match chunks`;
-    successMessage = `${fileCount} chunks are ready for AI analysis.`;
+  const multipleVideos = fileCount > 1;
+  let selectionLabel = selectedFiles[0]?.name;
+  let successMessage = selectionLabel + ' is ready for AI analysis.';
+  if (multipleVideos) {
+    selectionLabel = fileCount + ' match chunks';
+    successMessage = fileCount + ' chunks are ready for AI analysis.';
   }
 
   let totalBytes = 0;
@@ -50,10 +41,10 @@ function UploadScreen() {
   const totalMegabytes = (totalBytes / BYTES_PER_MB).toFixed(1);
 
   const isUploading = upload?.type === 'uploading';
-  const uploadProgress = isUploading ? upload.progress : 0;
-  const progressPercent = Math.round(uploadProgress * 100);
-  const uploadError = upload?.type === 'error' ? upload.message : '';
-  const errorMsg = validationError || uploadError;
+  const progress = (upload?.progress || 0) * 100;
+  const progressPercent = Math.round(progress);
+  let errorMessage = validationError;
+  if (!errorMessage && upload?.type === 'error') errorMessage = upload.message;
 
   // Select Video(s) only updates the list. Nothing is sent yet.
   function handleFileSelect(event) {
@@ -73,23 +64,27 @@ function UploadScreen() {
     setSelectedFiles(reordered);
   }
 
-  // Start Upload sends one form, even when the match has several videos.
+  // Start Upload checks the files, builds the form and sends it to api.js.
   function startUpload() {
-    if (!selectedFile) return;
-    if (!validUpload(selectedFiles)) {
-      setValidationError(`Choose up to ${MAX_VIDEOS} MP4, MOV, AVI or MKV videos, each no larger than ${MAX_GB_PER_VIDEO} GB.`);
+    if (fileCount === 0) return;
+    if (fileCount > MAX_VIDEOS) {
+      setValidationError(fileRules);
       return;
     }
-    setValidationError('');
 
+    // Python expects "video" for one file and "videos" for each file in a batch.
+    let field = 'video';
+    if (multipleVideos) field = 'videos';
     const form = new FormData();
-    if (fileCount === 1) {
-      form.append('video', selectedFile);
-    } else {
-      for (const file of selectedFiles) {
-        form.append('videos', file);
+    for (const file of selectedFiles) {
+      const validType = /\.(mp4|mov|avi|mkv)$/i.test(file.name);
+      if (!validType || file.size > MAX_BYTES_PER_VIDEO) {
+        setValidationError(fileRules);
+        return;
       }
+      form.append(field, file);
     }
+    setValidationError('');
 
     // Add extra fields here. Use the same field name in the Python router.
     const user = JSON.parse(localStorage.getItem('user') || 'null');
@@ -118,10 +113,6 @@ function UploadScreen() {
   const showPicker = !isUploading && !uploadComplete;
   const showHome = location.pathname !== '/home' && !showPicker;
 
-  function openProcessing() {
-    navigate(processingPath, { state: processingState });
-  }
-
   // 2. Screen (JSX)
   // A fresh upload shows Generate Summary. Returning from Home resumes it directly.
   if (processingPath) {
@@ -129,22 +120,15 @@ function UploadScreen() {
     if (!startedHere) return <Navigate replace to={processingPath} state={processingState} />;
   }
 
+  // Change these buttons to edit the order of the clips.
   function renderFile(file, index) {
     return (
       <li key={`${file.name}-${index}`} style={styles.fileRow}>
         {file.name}{' '}
-        <button
-          type="button"
-          disabled={index === 0}
-          aria-label={`Move ${file.name} earlier`}
-          onClick={() => moveFile(index, index - 1)}
-        >↑</button>{' '}
-        <button
-          type="button"
-          disabled={index === selectedFiles.length - 1}
-          aria-label={`Move ${file.name} later`}
-          onClick={() => moveFile(index, index + 1)}
-        >↓</button>
+        <button type="button" disabled={index === 0} aria-label={`Move ${file.name} earlier`}
+          onClick={() => moveFile(index, index - 1)}>↑</button>{' '}
+        <button type="button" disabled={index === fileCount - 1} aria-label={`Move ${file.name} later`}
+          onClick={() => moveFile(index, index + 1)}>↓</button>
       </li>
     );
   }
@@ -158,9 +142,8 @@ function UploadScreen() {
           </svg>
         </button>
         <p style={styles.headerTitle}>New Analysis</p>
-        {showHome
-          ? <Link to="/home">Home</Link>
-          : <div style={styles.headerSpacer} />}
+        {showHome && <Link to="/home">Home</Link>}
+        {!showHome && <div style={styles.headerSpacer} />}
       </div>
 
       <div style={styles.content}>
@@ -193,21 +176,16 @@ function UploadScreen() {
             <label htmlFor="video-upload" style={styles.selectButton}>
               Select Video(s)
             </label>
-            {selectedFile && (
+            {fileCount > 0 && (
               <div style={styles.selection}>
                 <p style={selectedFileStyle}>
                   ✓ {selectionLabel} ({totalMegabytes} MB)
                 </p>
-                {fileCount > 1 && <div style={styles.clipOrder}>
+                {multipleVideos && <div style={styles.clipOrder}>
                   <p>Choose the first clip for team kit confirmation. Highlights follow the match clock when available, then upload order.</p>
                   <ol>{selectedFiles.map(renderFile)}</ol>
                 </div>}
-                <button
-                  style={styles.uploadButton}
-                  onClick={startUpload}
-                >
-                  Start Upload
-                </button>
+                <button style={styles.uploadButton} onClick={startUpload}>Start Upload</button>
               </div>
             )}
             <p style={styles.fileTypes}>MP4, MOV, AVI, MKV · up to {MAX_GB_PER_VIDEO} GB per video</p>
@@ -244,7 +222,7 @@ function UploadScreen() {
               <span>{progressPercent}%</span>
             </div>
             <div style={styles.progressBar}>
-              <div style={{...styles.progressFill, width: `${uploadProgress * 100}%`}} />
+              <div style={{ ...styles.progressFill, width: progress + '%' }} />
             </div>
           </div>
         )}
@@ -262,9 +240,9 @@ function UploadScreen() {
           </div>
         )}
 
-        {errorMsg && (
+        {errorMessage && (
           <div style={styles.errorCard}>
-            <p style={styles.errorText} role="alert">{errorMsg}</p>
+            <p style={styles.errorText} role="alert">{errorMessage}</p>
           </div>
         )}
 
@@ -282,26 +260,23 @@ function UploadScreen() {
         </div>
       </div>
 
-        {uploadComplete && (
-          <div style={styles.bottomCTA}>
-            <button
-              style={styles.generateButton}
-              onClick={openProcessing}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={AppColors.textPrimary} strokeWidth="2">
-                <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
-              </svg>
-              Generate Summary
-            </button>
-            <p style={styles.terms}>By proceeding, you agree to our Terms of Service</p>
-          </div>
-        )}
+      {uploadComplete && (
+        <div style={styles.bottomCTA}>
+          <button style={styles.generateButton} onClick={() => navigate(processingPath, { state: processingState })}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke={AppColors.textPrimary} strokeWidth="2">
+              <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
+            </svg>
+            Generate Summary
+          </button>
+          <p style={styles.terms}>By proceeding, you agree to our Terms of Service</p>
+        </div>
+      )}
 
-        {isUploading && (
-          <div style={styles.bottomCTA}>
-            <p style={styles.terms}>Uploading... {progressPercent}%</p>
-          </div>
-        )}
+      {isUploading && (
+        <div style={styles.bottomCTA}>
+          <p style={styles.terms}>Uploading... {progressPercent}%</p>
+        </div>
+      )}
     </div>
   );
 }
