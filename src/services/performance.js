@@ -119,6 +119,58 @@ export function getPerformance(match, includeAssisters = false, splitByTeam = fa
   return { players, teams };
 }
 
+// A new upload can reach Summary before the saved match is available.
+// Read its scorer or fouler in the same format as a saved event.
+function liveGraphEvent(event) {
+  const eventType = (event.eventType || event.event || event.Event_type || event.type || '').toLowerCase();
+  const role = eventType === 'goal' ? 'scorer' : 'fouler';
+  let actor = event.actors?.find(person => person.role === role);
+  if (!actor && (role === 'scorer' || event.scorer?.role === role)) actor = event.scorer;
+  let playerName = event.playerName || actor?.player_name;
+  if (actor?.unconfirmed || event.identityUnconfirmed) playerName = null;
+  return {
+    eventType, playerName,
+    teamName: event.teamName || event.team_name || actor?.team_name,
+  };
+}
+
+// Current Match uses one result. Track Record uses the full history, once per card.
+export function getSummaryGraphs(match, teamNames, team, flags, history = null) {
+  const matchId = match.matchId ?? match.match?.matchId ?? match.match_id;
+  let current = { ...match, matchId };
+  if (!match.teams?.length) {
+    current = {
+      matchId,
+      teams: teamNames.map(teamName => ({ teamName })),
+      events: (match.events || []).map(liveGraphEvent),
+    };
+  }
+
+  // Keep each player's team totals so the summary's team buttons work in both views.
+  const matchByName = flags.player_team_filter && flags.player_full_name_match;
+  const records = getHistoryRecords(history || [current], false, true, matchByName);
+  const selectedTeam = searchName(team);
+  let teams = records.teams;
+  let players = records.players;
+  if (selectedTeam) {
+    teams = teams.filter(row => searchName(row.name) === selectedTeam);
+    players = [];
+    for (const player of records.players) {
+      const totals = player.byTeam?.find(row => searchName(row.team) === selectedTeam);
+      if (totals) players.push({ ...totals, name: player.name, key: player.key });
+    }
+  }
+  if (!history) return { teams, players };
+
+  // Only show participants from the opened match, keeping their other saved results.
+  function playedHere(record) {
+    if (match.batchId) return record.matches.some(row => row.batchId === match.batchId);
+    if (matchId == null) return false;
+    return record.matches.some(row => !row.batchId && row.matchId === matchId);
+  }
+  return { teams: teams.filter(playedHere), players: players.filter(playedHere) };
+}
+
 // An older upload may contain only the team name, so check both ID and name.
 function hasTeam(teams, teamId, teamName) {
   for (const team of teams) {
@@ -198,11 +250,18 @@ function addMatch(records, key, row, match) {
     return record;
   }
   const teamNames = (match.teams || []).map(team => team.teamName);
+  // Each dot or bar on the breakdown uses this match's opponent.
+  const ownTeam = row.team || row.name;
+  let opponent = '';
+  if (teamNames.length === 2 && teamNames.includes(ownTeam)) {
+    opponent = teamNames.find(name => name !== ownTeam);
+  }
   record.matches.push({
     matchId: match.matchId,
     batchId: match.batchId,
     date: match.matchDate,
     title: teamNames.join(' vs ') || 'Saved match',
+    opponent,
     number: row.number,
     goals: row.goals,
     fouls: row.fouls,

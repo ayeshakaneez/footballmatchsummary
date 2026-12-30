@@ -24,7 +24,7 @@ class User(Base):
 
 # CREATE TABLE users (
 #     user_id INT PRIMARY KEY IDENTITY(1,1),
-#     username VARCHAR(100) NOT NULL UNIQUE, Equilent to this
+#     username VARCHAR(100) NOT NULL UNIQUE, Equilent to this 
 #     email VARCHAR(150) NOT NULL UNIQUE,
 #     password_hash VARCHAR(255) NOT NULL
 # );
@@ -133,6 +133,21 @@ class MatchSummary(Base):
                         "(match_id IS NOT NULL AND batch_id IS NULL)"),
         UniqueConstraint("match_id", "batch_id", "team", name="uq_match_summary_team"),
     )
+
+
+class PerformanceSummary(Base):
+    __tablename__ = "performance_summaries"
+
+    # One shared key per selection. The same comparison always has the same key.
+    summary_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    performance_type: Mapped[str] = mapped_column(String(10))
+    view_type: Mapped[str] = mapped_column(String(12))
+    selected_entities: Mapped[str] = mapped_column(Unicode())
+    match_ids: Mapped[str] = mapped_column(Unicode())
+    graph_data: Mapped[str] = mapped_column(Unicode())
+    summary_text: Mapped[str] = mapped_column(Unicode())
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, onupdate=utc_now)
 
 
 class Play(Base):

@@ -1,5 +1,16 @@
 # Footy AI — How to Change Things (plain-language guide)
 
+## Stop an upload during analysis
+
+Set `stop_analysis` to `enabled: yes` in [features.yaml](../features.yaml) and refresh.
+Select **Stop Analysis** beside **Home** on the processing or team selection screen,
+or beside **Match chunks** for several videos. **Continue** keeps the analysis running.
+**Yes, Stop** discards the entire upload, including finished clips, and returns to Upload.
+The current model step may take a little time to finish. Earlier saved matches remain in History.
+
+Set it to `enabled: no` to hide the button and disable the two stop requests.
+The **Home** button still leaves analysis running. The `delete_match` switch is separate.
+
 ## Open Home with or without signing in
 
 In [features.yaml](../features.yaml), set `authentication` to `enabled: no` for guest mode or `enabled: yes` for the account screens. Save and refresh the React page. On startup, [SplashScreen.jsx](../../src/screens/SplashScreen.jsx) waits for the timer and the switch before opening Home or Sign In.
@@ -14,11 +25,41 @@ In [features.yaml](../features.yaml), set `summary_team_filter` and `summary_tea
 
 Turn off just `summary_team_chips` to put the buttons back on the scoreboard. Turn off `summary_team_filter` to hide all team controls.
 
+## Show graphs below a match summary
+
+Click any match card in Recent Matches, Match History or Favourites. In section 11 of [features.yaml](../features.yaml), choose which graphs appear above the highlights.
+
+| View | Teams | Players |
+| --- | --- | --- |
+| Current Match | `match_team_graph` | `match_player_graph` |
+| Track Record | `history_team_graph` | `history_player_graph` |
+
+Set the graphs you want to `enabled: yes`. Two no settings in one row hide that view. Four no settings hide the entire section. Keep at least one of `performance_line_graph` and `performance_bar_graph` on. Save and refresh.
+
+Current Match counts just the opened card. Track Record compares the same teams and identified scorers and foulers across all their saved matches, including this one. Select a name for a match-by-match graph. Use **Show all** for more than five matches. Home's five-card limit only affects the list on Home.
+
 ## Save the written summary
 
 Set `save_written_summary` to `enabled: yes` in [features.yaml](../features.yaml) and refresh. Open a single or combined match, click **Generate written summary**, and reopen it from History. You can read the paragraph with Ollama closed. **Regenerate Summary** replaces the saved text after Gemma succeeds. All Teams and each team keep separate paragraphs.
 
 Set the switch to `no` and refresh to generate temporary summaries. That leaves the saved rows in place. Permanently deleting a History card removes its summaries in either mode.
+
+## Summarise a team or player across saved matches
+
+Set `performance_summary` to `enabled: yes` in [features.yaml](../features.yaml) and refresh **Performance**.
+In **Match breakdown**, choose a team or a player. In **Comparison**, choose the teams or players to compare.
+Click **Generate Overall Summary** below the graph. Gemma uses all eligible saved matches for each selection.
+For example, if Chelsea has 18 saved matches and the graph shows five, all 18 count.
+The button also works with graphs hidden. The initial list and selections without records have no summary button.
+
+On a player's breakdown, **Filter by team** limits the summary to that team. **All teams** has its own summary.
+With `save_performance_summary` set to `yes`, everyone, including guests, can reopen the same saved paragraph.
+Comparing Arsenal and Chelsea in either order opens the same record.
+When the matches or statistics change, regenerate the outdated summary to update that record.
+Changing the graph type or the displayed matches leaves the saved text alone.
+
+Set `save_performance_summary` to `no` for temporary summaries, or set `performance_summary` to `no` to hide them entirely.
+These switches leave the written summary on each individual match unchanged.
 
 ## Show the passes leading to a goal
 
@@ -237,6 +278,12 @@ later) follows them by itself.
 | `performance_include_assisters` | Includes saved assists in Player Performance | No | No |
 | `team_performance_chart` | Shows goals and fouls charts on Team Performance | Yes | No |
 | `player_performance_chart` | Shows goals and fouls charts on Player Performance | Yes | No |
+| `performance_comparison` | Adds the Comparison tab to compare several teams or players | Yes | No |
+| `performance_line_graph` | Offers a line graph of goals and fouls | Yes | No |
+| `performance_bar_graph` | Offers a bar graph of goals and fouls | Yes | No |
+| `performance_match_table` | Shows the expandable match table in Match breakdown | Yes | No |
+| `performance_summary` | Generates a paragraph for the selected Performance records | Yes | No |
+| `save_performance_summary` | Saves and reopens a shared paragraph for the same selection | Yes | No |
 | `show_teams_initially` | Opens with all saved teams | No | No |
 | `show_team_chart_initially` | Adds the comparison to the team list | No | No |
 | `show_players_initially` | Opens with all eligible saved players | No | No |
@@ -257,7 +304,15 @@ To show only team totals, set `player_performance` to `enabled: no` and leave
 `team_performance` on. Reopen the page to see the change. Both sheets use
 saved events, so there is no need to upload the videos again.
 
-With `performance_search` off, click a name in the table to see its history.
+In **Match breakdown**, select a team or player to see their totals. Choose
+**Show match table** to open individual matches. Set `performance_match_table`
+to `no` to hide this option. The initial list and comparison table are separate.
+
+In **Comparison**, select several names and use the × on a name to remove it.
+With `performance_search` off, tick names in the comparison list or click a
+name in the breakdown list. Set `performance_comparison` to `no` to hide the
+Comparison tab. The initial chart still follows its own switch.
+
 With `performance_include_assisters` off, a player appears for a match only
 if they scored or committed a foul. Turn it on to include recorded assists
 and show an Assists column. The separate `assister_name` switch controls
@@ -277,10 +332,11 @@ identical names may be grouped. Turn this switch off to return to the
 confirmation checkbox for eligible records with separate IDs.
 Set `player_team_filter` to `enabled: no` for the original player screen.
 
-To hide both team charts, set `team_performance_chart` to `enabled: no`.
-The team table stays visible. Use `player_performance_chart` for the player
-chart. Select a name to see the counts for each match. **Show all** expands
-charts with more than five entries.
+Choose **Line graph** or **Bar graph** to see goals in green and fouls in orange.
+Set `performance_line_graph` or `performance_bar_graph` to `no` to hide that
+graph type. Turn both off to hide all graphs. To hide graphs on just one sheet,
+turn off `team_performance_chart` or `player_performance_chart`. The tables
+keep their own settings.
 
 To open **Highlights** from Home, turn on `home_highlights`. Turn on
 `all_match_highlights` for **All**, **Goals** and **Fouls**. Turn on

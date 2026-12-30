@@ -61,8 +61,8 @@ To show the links in History and Favorites, replace that line with this one.
 
 1. The loop in [MatchList.jsx](src/components/MatchList.jsx) hands one whole match to each card. That record already includes `match.teams`. This works for a single upload and a group of clips.
 2. If `team_performance` is enabled, the button reads the teams. For Argentina against France the card can show **Argentina performance** and **France performance**. With that flag off, it shows neither link.
-3. Suppose the match ID is 25 and France’s team ID is 42. Clicking France opens `/performance?team=&id=42`. Use the team ID here because the same team can play in many matches. To open match 25 alone, use the card’s existing **View full summary**.
-4. [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx) reads `params.get('id')` and finds the team’s record. The existing search, filters and chart switches still apply.
+3. Suppose the match ID is 25 and France’s team ID is 39. The optional link opens `/performance` and sends `state={{ teamId: id }}`. The address stays the same for every team.
+4. [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx) uses that ID once when it loads the records. A team button inside Performance already has the whole record, so it calls `chooseRecord(item)` directly.
 
 **On another screen** under `src/screens`, add the import below. Inside the return, use the same button line wherever you already have one match. If your variable is called `matchData`, write `match={matchData}`.
 
@@ -300,7 +300,7 @@ In VS Code, press **Ctrl+Shift+F** and search for `Edit here`. Set **Files to in
 | Highlights from Home or a single match | [Highlights.jsx](src/screens/Highlights.jsx) | `loadVideos` requests all groups. `loadHighlights` requests one match. |
 | The caption below a highlight | [MatchHighlights.jsx](src/components/MatchHighlights.jsx) | `clip.events.map(renderEvent)` |
 | The shirt number next to a name | [eventVisibility.js](src/services/eventVisibility.js) | `function playerLabel` |
-| The number of bars shown before **Show all** | [PerformanceChart.jsx](src/components/PerformanceChart.jsx) | `rowLimit` |
+| The number of matches shown before **Show all** | [PerformanceChart.jsx](src/components/PerformanceChart.jsx) | `rows.length > 5` and `rows.slice(0, 5)` |
 | Which events count in performance totals | [performance.js](src/services/performance.js) | `function getPerformance` |
 | The address for a request | [api.js](src/services/api.js) | Search for the function the screen calls, such as `fetchMatchSummary` |
 | A feature switch | [features.yaml](backend/features.yaml) | Find the feature name and its `enabled` value. Save and refresh the page. |
@@ -324,7 +324,7 @@ Start at [main.jsx](src/main.jsx). It draws `App`. In [App.jsx](src/App.jsx), fi
 | 7. Processing | [ProcessingScreen.jsx](src/screens/ProcessingScreen.jsx) | Read `ProcessingScreen` for one video or `BatchAnalysis` and `renderChunk` for multiple clips. |
 | 8. Summary | [MatchSummaryScreen.jsx](src/screens/MatchSummaryScreen.jsx) | `loadSummary` gets one result. Follow `matchData` into Scoreboard, PassDetails, WrittenSummary and MatchHighlights. |
 | 9. Highlights | [Highlights.jsx](src/screens/Highlights.jsx) | `navigate('/expanded'` sends a selected match clip to `ExpandedHighlightView`. |
-| 10. Performance | [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx) | Follow `chooseRecord`, `chooseTeam` and `PerformanceChart`. [performance.js](src/services/performance.js) calculates the totals. |
+| 10. Performance | [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx) | Follow `chooseRecord`, `togglePick` and `setTeamFilter`. [performance.js](src/services/performance.js) calculates the totals. |
 | 11. Player photos | [PlayerPhotos.jsx](src/screens/PlayerPhotos.jsx) | Follow `choosePlayer`, then `showPhotos`, `uploadPhotos` or `removePhoto`. |
 
 ### Where do I change the appearance?
@@ -525,14 +525,22 @@ he has no qualifying records in those matches. With assists on, his record
 shows two assists. The goals still belong to Chemsdine Talbi. The separate
 `assister_name` switch controls detection during new uploads.
 
+### Where the four Performance views get their data
+
+1. `fetchAllMatches()` gets the saved matches. `getHistoryRecords()` groups them into records for teams and players. `setRecords(totals)` keeps both lists in React.
+2. **Team breakdown** uses `records.teams`. When the loop reaches France, `item` is France’s complete record. The button runs `chooseRecord(item)`, which calls `setSelected(item)`. On the next render, `record` is France. Its graph receives `record.matches`.
+3. **Player breakdown** uses the same button and function with `records.players`. A player can also have a team filter.
+4. **Team comparison** and **Player comparison** use `picked`, a list of whole records. `togglePick(item)` adds or removes one record. The graph and table both use `tableRows`. Switching back to breakdown keeps the selected record.
+5. The address stays at `/performance`. To restore the view on Refresh or Back, the browser remembers the choices for that page. The screen uses fresh results when it reopens. Selecting a name reuses the loaded history. A saved written summary can still have its own request.
+
 ### Dry run for Ousmane Dembélé
 
 1. Select **Player Performance**. [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx) calls `fetchAllMatches()` once when Performance opens. Multiple clips saved as one History entry come back as one match.
 2. [performance.js](src/services/performance.js) calls `getPerformance(match)` for each match. For a foul, the row with role `fouler` tells us who committed it. For a goal we use `scorer`.
 3. `getHistoryRecords()` uses `addMatch()` to group saved events by the full name when both `player_team_filter` and `player_full_name_match` are on. Otherwise it uses the saved player ID when one is available. Each foul adds one to Dembélé's record and one to France's record.
 4. Type `dembele`. `searchName()` makes uppercase and lowercase letters match, removes extra spaces and ignores accents. `filter()` keeps the names that contain the search text.
-5. You can also pick **Ousmane Dembele · France** from the dropdown. Its `onChange` calls `chooseRecord()` with the selected ID. The search box fills in his name.
-6. The selected player's totals appear under `record-detail` in [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx). `record.matches.map()` displays the individual matches. To search for France, switch to **Team Performance**.
+5. Pick **Ousmane Dembele · France** from the dropdown. The button’s `onClick` sends the player record to `chooseRecord(item)`, and the search box shows his name.
+6. The totals appear in `record-heading`. The graph and the **Show match table** button use `record.matches`. To search for France, switch to **Team Performance**.
 
 Each History entry counts once. Repeat uploads can contain the same footage.
 A player's list includes only matches where the app recorded that player. Team
@@ -548,12 +556,8 @@ The `player_full_name_match` switch chooses how to connect different player IDs.
 2. `addMatch(players, key, player, match)` adds the counts to the player's full
    record. With the switch on, `addMatch(record.byTeam, teamKey, player, match)`
    also adds them to that team's record for the same player.
-3. In [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx), the dropdown
-   calls `chooseTeam()`. React remembers the team ID in the URL as `playerTeam`.
-4. `find()` picks that team from `playerTeams`. The line
-   `const record = teamRecord || allTeams;` picks the team's record
-   if found. Otherwise it uses the full record. The same component displays
-   the totals, match chart and history in either case.
+3. In [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx), the team dropdown calls `setTeamFilter(event.target.value)`. The browser gives React the selected team ID as text. **All teams** gives it an empty string.
+4. `playerTeams.find(...)` looks for the selected team. If found, `record = teamRecord` shows just that team’s matches. Otherwise the screen keeps the full player record.
 
 For example, if a player scored twice for one team and once for another,
 **All teams** shows 3 goals. Choosing the first team shows 2. The app already
@@ -580,14 +584,11 @@ Both modes leave the database unchanged.
 
 ### How the goals and fouls chart works
 
-1. In [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx), `showChart` reads the chart switch for the open sheet. The comparison above the list also needs `showChartInitially`. A selected record only needs `showChart`.
-2. `<PerformanceChart data={results} compare={heading} />` compares the visible names. Selecting one name passes `data={record.matches}`. To edit the bars, open [PerformanceChart.jsx](src/components/PerformanceChart.jsx).
-3. The chart sorts a copy by the number of goals plus fouls. This puts the busiest records first without moving the table rows. For a selected name, it keeps the match dates in History order.
-4. The `for` loop finds the largest single count. `visible.map()` draws two bars per row. Green shows goals and orange shows fouls.
-5. Suppose the largest count is 5. For 3 goals, the `goal-bar` style calculates `(3 / 5) * 100 = 60`. React sets the green bar's width to `60%`. The minimum scale is 1 so zero goals and zero fouls give two empty bars.
+1. In [PerformanceScreen.jsx](src/screens/PerformanceScreen.jsx), `showChart` reads the chart switch for the open sheet. The initial overview also checks `showChartInitially`. The line and bar switches control which graph types are available.
+2. Match breakdown passes `data={record.matches}`. Comparison passes `data={tableRows}`. In [PerformanceChart.jsx](src/components/PerformanceChart.jsx), `visible.map()` adds a position and a label so matches against the same team stay separate.
+3. Recharts uses `dataKey="goals"` for green and `dataKey="fouls"` for orange. The graph buttons change `mode` and keep the same records.
 
-For an exam task asking for ten rows instead of five, change `const rowLimit = 5` to `const rowLimit = 10` in
-[PerformanceChart.jsx](src/components/PerformanceChart.jsx). No SQL changes or new API calls are needed.
+For an exam task asking for ten matches instead of five, change both `rows.length > 5` and `rows.slice(0, 5)` in [PerformanceChart.jsx](src/components/PerformanceChart.jsx).
 
 ## What runs automatically
 

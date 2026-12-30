@@ -66,7 +66,7 @@ MAX_CLIP_SECONDS = 10.0
 
 # LEAD_DEFAULT_SECONDS = 8.0
 # TAIL_DEFAULT_SECONDS = 7.0
-# GOAL_TAIL_DEFAULT_SECONDS = 7.0  change on this will increase the highloghts
+# GOAL_TAIL_DEFAULT_SECONDS = 7.0  change on this will increase the highloghts 
 # MAX_CLIP_SECONDS = 15.0
 
 def _priority(event_type: str) -> int:

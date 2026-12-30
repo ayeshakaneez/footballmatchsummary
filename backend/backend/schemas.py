@@ -1,5 +1,7 @@
 """FastAPI uses these classes to check incoming JSON and shape outgoing JSON."""
 
+from typing import Literal
+
 from pydantic import AliasChoices, BaseModel, EmailStr, Field, HttpUrl
 
 
@@ -40,6 +42,15 @@ class AuthResponse(BaseModel):
 class VideoUrlRequest(BaseModel):
     video_url: HttpUrl
     user_id: int | None = None
+
+
+class PerformanceSelection(BaseModel):
+    # Only IDs or normalised names are sent. The server calculates the numbers.
+    performance_type: Literal["team", "player"]
+    view_type: Literal["breakdown", "comparison"]
+    keys: list[str] = Field(min_length=1)
+    team_key: str | None = None
+    same_player: bool = False
 
 
 class TeamConfirmationRequest(BaseModel):

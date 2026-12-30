@@ -1,148 +1,177 @@
 import { useState } from 'react';
+import {
+  ResponsiveContainer, CartesianGrid, XAxis, YAxis, Tooltip,
+  LineChart, Line, ReferenceLine, BarChart, Bar, LabelList, Rectangle,
+} from 'recharts';
 
-// Pass compare="Player" or compare="Team" to rank names. Omit it to keep match order.
-export default function PerformanceChart({ data = [], compare }) {
-  // 1. Logic
-  const [showAll, setShowAll] = useState(false);
-  const rowLimit = 5;
-  if (data.length === 0) return null;
+// Short labels keep the graph readable. Full names stay in the table and on hover.
+function teamCode(name) {
+  const words = name.trim().split(/\s+/);
+  if (words.length === 2) return (words[0][0] + words[1].slice(0, 2)).toUpperCase();
+  if (words.length >= 3) return words.slice(0, 3).map(word => word[0]).join('').toUpperCase();
+  return name.slice(0, 3).toUpperCase();
+}
 
-  // Sort a copy so the table below the chart keeps its original order.
-  const items = data.slice();
-  let chartTitle = 'Match breakdown';
-  if (compare) {
-    chartTitle = compare + ' comparison';
-    items.sort((first, second) => {
-      const firstTotal = first.goals + first.fouls;
-      const secondTotal = second.goals + second.fouls;
-      return secondTotal - firstTotal;
-    });
-  }
-  // The Show all button changes the rows without changing the scale.
-  let visible = items;
-  let buttonLabel = 'Show fewer';
-  if (!showAll) {
-    visible = items.slice(0, rowLimit);
-    buttonLabel = 'Show all (' + items.length + ')';
-  }
+// Recharts puts the row under the mouse or keyboard cursor in payload[0].payload.
+function GraphHint({ active, payload }) {
+  const row = payload?.[0]?.payload;
+  if (!active || !row) return null;
 
-  // Use one scale for both colours. Start at 1 so zero counts are safe.
-  let maximum = 1;
-  for (const item of items) {
-    maximum = Math.max(maximum, item.goals, item.fouls);
-  }
-
-  // Both bars use the same formula. For example, 3 out of 5 fills 60%.
-  function renderBar(label, count, colourClass) {
-    const width = (count / maximum) * 100 + '%';
-    return (
-      <div className="chart-bar" role="img" aria-label={label + ' ' + count}>
-        <div className="bar-track">
-          <div className={colourClass} style={{ width }} />
-        </div>
-        <strong>{count}</strong>
-      </div>
-    );
-  }
-
-  // 2. Chart
   return (
-    <section className="performance-chart" aria-label="Goals and fouls chart">
+    <div className="graph-hint">
+      {row.name || row.title}
+      {row.team && <small>{row.team}</small>}
+      {row.date && <small>{new Date(row.date).toLocaleDateString()}</small>}
+      <small>{row.goals} {row.goals === 1 ? 'goal' : 'goals'} · {row.fouls} {row.fouls === 1 ? 'foul' : 'fouls'}</small>
+    </div>
+  );
+}
+
+export default function PerformanceChart({
+  data = [], compare, heading, overview = false, lineGraph = true, barGraph = true,
+}) {
+  // 1. Choose the graph and the records to plot.
+  const [mode, setMode] = useState(compare ? 'bar' : 'line');
+  const [showAll, setShowAll] = useState(false);
+  if (!data.length || (!lineGraph && !barGraph)) return null;
+
+  let graph = mode;
+  if (!lineGraph) graph = 'bar';
+  if (!barGraph) graph = 'line';
+  const title = compare ? compare + ' comparison' : 'Match breakdown';
+  const rows = data.slice();
+  if (overview) {
+    rows.sort((a, b) => (b.goals + b.fouls) - (a.goals + a.fouls));
+  }
+  // Keep selected names in chip order and matches in History order.
+  const canExpand = (!compare || overview) && rows.length > 5;
+  let visible = rows;
+  if (canExpand && !showAll) visible = rows.slice(0, 5);
+
+  // Use the same scale for goals and fouls. Limit the grid to five steps.
+  let highest = 1;
+  for (const row of rows) highest = Math.max(highest, row.goals, row.fouls);
+  const step = Math.ceil(highest / 5);
+  const maximum = Math.ceil(highest / step) * step;
+  const ticks = [];
+  for (let tick = 0; tick <= maximum; tick += step) ticks.push(tick);
+
+  function label(row, index) {
+    if (compare === 'Player') return row.name.split(' ').at(-1);
+    if (compare === 'Team') return teamCode(row.name);
+    if (row.opponent) return teamCode(row.opponent);
+    return 'M' + (index + 1);
+  }
+
+  // 2. Give each match its own position, even if the same opponent appears twice.
+  const chartData = visible.map((row, index) => ({
+    ...row,
+    position: index,
+    label: label(row, index),
+  }));
+  // Leave room for long surnames when comparing players on small screens.
+  let columnWidth = compare === 'Player' ? 79 : 50;
+  for (const row of chartData) {
+    columnWidth = Math.max(columnWidth, row.label.length * 9 + 8);
+  }
+
+  // When both lines follow the same path, leave a green edge around the orange line.
+  const linesOverlap = chartData.every(row => row.goals === row.fouls);
+  const goalWidth = linesOverlap ? 7 : 3;
+  const singleRow = chartData.length === 1 ? chartData[0] : null;
+
+  // Using Rectangle keeps the number 0 visible even when a bar has no height.
+  const barShape = <Rectangle radius={[4, 4, 0, 0]} />;
+  const Graph = graph === 'line' ? LineChart : BarChart;
+
+  // 3. Each dataKey tells Recharts which value to read from a row.
+  return (
+    <section className="performance-chart" data-graph={graph} aria-label="Goals and fouls chart">
       <style>{chartCss}</style>
-      <header>
-        <h2>{chartTitle}</h2>
-        <div className="chart-legend">
-          <span className="goal-bar">Goals</span>
-          <span className="foul-bar">Fouls</span>
+      <h2>{heading || title}</h2>
+      <div className="perf-switch graph-switch" role="group" aria-label="Graph type">
+        {lineGraph && (
+          <button type="button" aria-pressed={graph === 'line'} onClick={() => setMode('line')}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m2 18 7-7 4 4 9-10m-6 0h6v6" /></svg>
+            Line graph
+          </button>
+        )}
+        {barGraph && (
+          <button type="button" aria-pressed={graph === 'bar'} onClick={() => setMode('bar')}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 21V11M12 21V3M20 21V7" /></svg>
+            Bar graph
+          </button>
+        )}
+      </div>
+      <div className="graph-legend"><span>Goals</span><span>Fouls</span></div>
+      <div className="graph-scroll">
+        <div className="graph-plot" style={{ minWidth: 35 + chartData.length * columnWidth }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <Graph data={chartData} margin={{ top: 24, right: 7, bottom: 0, left: 0 }}
+              barGap={2} barCategoryGap="16%" maxBarSize={43}>
+              <CartesianGrid vertical={false} stroke="#c8cecb" />
+              <XAxis dataKey="position" tickFormatter={index => chartData[index].label}
+                scale="band" interval={0} tickLine={false}
+                height={31} tickMargin={8} stroke="#26382b" />
+              <YAxis domain={[0, maximum]} ticks={ticks} interval={0} tickLine={false}
+                width={28} tickMargin={9} stroke="#26382b" />
+              <Tooltip content={<GraphHint />} cursor={false} isAnimationActive={false} />
+
+              {graph === 'line' ? (
+                <>
+                  {/* A single result has no second point to join. Show its values as dashed guides. */}
+                  {singleRow && (
+                    <>
+                      <ReferenceLine y={singleRow.goals} stroke="var(--goal)" strokeWidth={goalWidth} strokeDasharray="7 5" />
+                      <ReferenceLine y={singleRow.fouls} stroke="var(--foul)" strokeWidth={3} strokeDasharray="7 5" />
+                    </>
+                  )}
+                  <Line dataKey="goals" name="Goals" stroke="var(--goal)" strokeWidth={goalWidth} activeDot={false}
+                    dot={{ r: 7, fill: 'var(--goal)', strokeWidth: 0 }} isAnimationActive={false} />
+                  <Line dataKey="fouls" name="Fouls" stroke="var(--foul)" strokeWidth={3} activeDot={false}
+                    dot={{ r: 5, fill: 'var(--foul)', strokeWidth: 0 }} isAnimationActive={false} />
+                </>
+              ) : (
+                <>
+                  <Bar dataKey="goals" name="Goals" fill="var(--goal)" shape={barShape} isAnimationActive={false}>
+                    <LabelList dataKey="goals" position="top" fill="#081a0e" />
+                  </Bar>
+                  <Bar dataKey="fouls" name="Fouls" fill="var(--foul)" shape={barShape} isAnimationActive={false}>
+                    <LabelList dataKey="fouls" position="top" fill="#081a0e" />
+                  </Bar>
+                </>
+              )}
+            </Graph>
+          </ResponsiveContainer>
         </div>
-      </header>
-      {visible.map(item => (
-        <div className="chart-row" key={item.key ?? item.batchId ?? item.matchId}>
-          <div className="chart-label">
-            {item.name || item.title}
-            {item.team && <small>{item.team}</small>}
-            {item.date && <small>{new Date(item.date).toLocaleString()}</small>}
-          </div>
-          <div>
-            {renderBar('Goals', item.goals, 'goal-bar')}
-            {renderBar('Fouls', item.fouls, 'foul-bar')}
-          </div>
-        </div>
-      ))}
-      {items.length > rowLimit && (
-        <button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
-          {buttonLabel}
+      </div>
+      {canExpand && (
+        <button type="button" className="perf-text-button" aria-expanded={showAll}
+          onClick={() => setShowAll(!showAll)}>
+          {showAll ? 'Show fewer' : 'Show all (' + rows.length + ')'}
         </button>
       )}
     </section>
   );
 }
 
-// #region Styles
+// 4. Styles
 const chartCss = `
-/* Two bars per name. React calculates each bar's width. */
-.performance-chart {
-  margin: 16px 0 8px;
-  padding: 16px 20px 10px;
-  background: #f6f9f6;
-  border: 1px solid #e2ebe3;
-  border-radius: 14px;
-}
-.performance-chart header, .chart-legend, .chart-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.performance-chart header {
-  justify-content: space-between;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.performance-chart h2 { font-size: 17px; }
-.chart-legend { font-size: 13px; color: #415146; }
-.chart-legend span::before {
-  content: '';
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 6px;
-  border-radius: 3px;
-}
-.chart-row {
-  display: grid;
-  grid-template-columns: 30% 1fr;
-  align-items: center;
-  gap: 16px;
-  padding: 10px 0;
-  border-top: 1px solid #e2ebe3;
-}
-.chart-label { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.chart-label small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: #526056; }
-.chart-bar { font-size: 13px; font-variant-numeric: tabular-nums; }
-.chart-bar strong { min-width: 2ch; text-align: right; }
-.chart-bar + .chart-bar { margin-top: 3px; }
-.bar-track { flex: 1; background: #e4ece6; border-radius: 5px; }
-.bar-track div { height: 9px; border-radius: 5px; }
-.bar-track .goal-bar, .chart-legend .goal-bar::before { background: #13964c; }
-.bar-track .foul-bar, .chart-legend .foul-bar::before { background: #df821d; }
-.performance-chart button {
-  display: block;
-  margin: 2px auto;
-  padding: 8px 14px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #17612c;
-}
-.performance-chart button:hover { text-decoration: underline; }
-
-@media (max-width: 600px) {
-  .performance-chart { padding: 14px 12px 6px; }
-  .performance-chart header { gap: 6px; }
-  .performance-chart h2 { font-size: 15px; }
-  .chart-legend, .chart-bar { font-size: 12px; gap: 8px; }
-  .chart-label { font-size: 12px; }
-  .chart-row { grid-template-columns: 38% 1fr; gap: 10px; }
-  .chart-label small { font-size: 11px; }
+.performance-chart { --goal: #009924; --foul: #f58a04; }
+.performance-chart h2 { font-size: clamp(21px, 3.5vw, 27px); line-height: 1.25; margin: 0 3px 12px; font-weight: 800; letter-spacing: -.035em; }
+.performance-chart .graph-switch { background: transparent; gap: 6px; }
+.graph-switch svg { height: 1.22em; width: 1.22em; stroke: currentColor; fill: none; stroke-width: 2.6; }
+.graph-legend, .graph-legend span { display: flex; align-items: center; justify-content: center; }
+.graph-legend { gap: 24px; margin-top: 12px; font-weight: 600; font-size: 14px; }
+.graph-legend span::before { content: ''; background: var(--goal); border-radius: 50%; width: 13px; height: 13px; margin-right: 6px; }
+.graph-legend span + span::before { background: var(--foul); }
+.graph-scroll { width: 100%; overflow-x: auto; scrollbar-width: thin; }
+.graph-plot { height: clamp(205px, 32vw + 69px, 304px); overflow: hidden; }
+.graph-plot .recharts-text { fill: #081a0e; font-size: 14px; font-weight: 600; }
+.graph-hint { width: max-content; max-width: 158px; padding: 9px 12px; color: white; background: #102f1d; border-radius: 9px; font-size: 13px; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+.graph-hint small { display: block; font-size: 12px; margin-top: 3px; font-weight: 400; }
+@media (min-width: 651px) {
+  .graph-plot { height: clamp(210px, 23vw, 260px); }
+  .graph-plot .recharts-text { font-size: 12px; }
 }
 `;
-// #endregion

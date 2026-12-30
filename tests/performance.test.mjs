@@ -1,11 +1,49 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getPerformance, getHistoryRecords, sameNameRecord, searchName, teamsForPlayer } from '../src/services/performance.js';
+import { getPerformance, getHistoryRecords, getSummaryGraphs, sameNameRecord, searchName, teamsForPlayer } from '../src/services/performance.js';
 
 const teams = [
   { teamId: 1, teamName: 'Argentina' },
   { teamId: 2, teamName: 'France' },
 ];
+
+test('a single match uses its saved ID, and team chips limit the player history to that team', () => {
+  const flags = { player_team_filter: true, player_full_name_match: true };
+  const opened = { match: { matchId: 25 }, teams, events: [
+    { eventType: 'goal', playerName: 'Sam Smith', playerId: 5, teamName: 'France' },
+    { eventType: 'foul', teamName: 'Argentina' },
+  ] };
+  const history = [
+    { ...opened, matchId: 25 },
+    { matchId: 24, teams, events: [
+      { eventType: 'foul', playerName: 'Sam Smith', playerId: 6, teamName: 'Argentina' },
+    ] },
+  ];
+  const current = getSummaryGraphs(opened, [], '', flags);
+  assert.deepEqual(current.teams.map(row => [row.name, row.goals, row.fouls]), [['Argentina', 0, 1], ['France', 1, 0]]);
+  assert.equal(current.players.length, 1);
+  assert.equal(current.players[0].matches[0].matchId, 25);
+  const all = getSummaryGraphs(opened, [], '', flags, history);
+  assert.equal(all.players[0].matches.length, 2);
+  const france = getSummaryGraphs(opened, [], 'France', flags, history);
+  assert.equal(france.teams.length, 1);
+  assert.equal(france.players[0].name, 'Sam Smith');
+  assert.equal(france.players[0].matches.length, 1);
+  assert.equal(france.players[0].fouls, 0);
+  assert.deepEqual(getSummaryGraphs(opened, [], 'Argentina', flags, history).players, []);
+  assert.equal(getSummaryGraphs(opened, [], '', {}, history).players[0].matches.length, 1);
+});
+
+test('a live result keeps the zero team, excludes passes and credits only confirmed scorers and foulers', () => {
+  const live = { events: [
+    { event: 'goal', scorer: { player_name: 'Alex', team_name: 'France' } },
+    { event: 'foul', actors: [{ role: 'fouler', player_name: 'Pat', team_name: 'France', unconfirmed: true }] },
+    { event: 'pass', team_name: 'Argentina' },
+  ] };
+  const current = getSummaryGraphs(live, ['France', 'Argentina'], '', {});
+  assert.deepEqual(current.teams.map(row => [row.name, row.goals, row.fouls]), [['Argentina', 0, 0], ['France', 1, 1]]);
+  assert.deepEqual(current.players.map(row => row.name), ['Alex']);
+});
 
 test('search works with a partial name, uppercase letters, spacing or accents', () => {
   assert.equal(searchName('  OUSMANE    Dembélé '), 'ousmane dembele');
@@ -38,6 +76,16 @@ test('history combines single uploads and batches by ID, even after a shirt chan
   assert.deepEqual(alex.matches.map(m => m.number), [11, 7]);
   const france = history.teams.find(team => team.name === 'France');
   assert.deepEqual([france.matches.length, france.goals, france.fouls], [2, 2, 1]);
+  assert.deepEqual(france.matches.map(match => match.opponent), ['Argentina', 'Argentina']);
+});
+
+test('a missing opponent stays unknown in both team and player records', () => {
+  const history = getHistoryRecords([{
+    matchId: 7, teams: [teams[0]],
+    events: [{ eventId: 1, eventType: 'goal', teamName: 'Argentina', playerName: 'Alex' }],
+  }]);
+  assert.equal(history.teams[0].matches[0].opponent, '');
+  assert.equal(history.players[0].matches[0].opponent, '');
 });
 
 test('full name mode groups two roster IDs, including accents, while keeping separate team totals', () => {
@@ -122,6 +170,7 @@ test('player filter follows the event team across matches and preserves All team
   assert.deepEqual(original.teams, filtered.teams);
   const alex = filtered.players[0];
   assert.deepEqual(alex.matches, original.players[0].matches);
+  assert.deepEqual(alex.matches.map(match => match.opponent), ['France', 'Argentina']);
   assert.deepEqual([alex.goals, alex.fouls, alex.assists], [1, 2, 1]);
   assert.deepEqual(alex.byTeam.map(t => [t.key, t.team, t.goals, t.fouls, t.assists]), [
     [1, 'Argentina', 1, 1, 0], [2, 'France', 0, 1, 1],

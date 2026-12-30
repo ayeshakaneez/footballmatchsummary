@@ -178,6 +178,16 @@ export function getJobStatus(jobId, signal) {
   return request('/api/processing/status/' + encodeURIComponent(jobId), 'GET', { signal });
 }
 
+// Stop the whole upload. A batch ID includes its finished and queued clips.
+export async function stopAnalysis(type, id) {
+  let path = '/api/processing/stop/' + encodeURIComponent(id);
+  if (type === 'batch') path = '/api/batches/' + encodeURIComponent(id) + '/stop';
+
+  const result = await request(path, 'POST');
+  if (result?.status !== 'stopped') throw new Error('The server did not confirm that analysis stopped.');
+  forgetAnalysis(type, id);
+}
+
 export function confirmTeams(jobId, names) {
   return postJson('/api/processing/confirm-teams/' + encodeURIComponent(jobId), names);
 }
@@ -242,6 +252,16 @@ export function fetchWrittenSummary(matchId, batchId, signal, team = '') {
   return request(path, 'POST', { signal });
 }
 // #endregion
+
+// Performance uses the same selection for reading and generating an overall summary.
+export function requestPerformanceSummary(action, selectionJson, signal) {
+  const path = '/api/performance/summary/' + action;
+  return request(path, 'POST', {
+    headers: { 'Content-Type': 'application/json' },
+    body: selectionJson,
+    signal,
+  });
+}
 
 // #region Highlights
 export function resolveVideoUrl(rawPath) {

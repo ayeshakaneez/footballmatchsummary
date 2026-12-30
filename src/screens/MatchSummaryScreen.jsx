@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, useParams, useOutletContext } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
 import { fetchMatchSummary, fetchBatchMatchSummary, fetchLatestMatch, resolveVideoUrl } from '../services/api';
@@ -7,6 +7,9 @@ import Scoreboard from '../components/Scoreboard';
 import PassDetails from '../components/PassDetails';
 import WrittenSummary from '../components/WrittenSummary';
 import MatchHighlights from '../components/MatchHighlights';
+
+// Load Recharts only on pages that display graphs.
+const MatchGraphs = lazy(() => import('../components/MatchGraphs'));
 
 function MatchSummaryScreen() {
   // 1. Read the selected match. History sends a batch ID in the URL or a single ID in state.
@@ -129,6 +132,8 @@ function MatchSummaryScreen() {
 
   const teamNames = getTeamNames(matchData, liveResult, location.state);
   const filterNames = ['', ...teamNames]; // An empty name means All Teams.
+  const showGraphs = flags.match_team_graph || flags.match_player_graph ||
+    flags.history_team_graph || flags.history_player_graph;
 
   // Count only this team's goals and fouls. The scoreboard always shows both teams.
   const allEvents = (matchData.events || []).filter(isEventVisible);
@@ -216,6 +221,13 @@ function MatchSummaryScreen() {
             )}
           </div>
         </div>
+
+        {/* Both Home and History open this same match summary. */}
+        {showGraphs && (
+          <Suspense fallback={<p role="status">Loading graphs…</p>}>
+            <MatchGraphs key={batchId || savedMatchId} match={matchData} teamNames={teamNames} team={team} />
+          </Suspense>
+        )}
 
         {matchData.score_sheet && <section style={styles.scorersSection}>
           <h2>Detected scorers</h2>

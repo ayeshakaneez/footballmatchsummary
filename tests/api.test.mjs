@@ -247,6 +247,25 @@ function response(data, ok = true, status = 200) {
   return { ok, status, json: async () => data };
 }
 
+test('overall summary reads and generation use the same selection without a user ID', async () => {
+  const actions = [];
+  const selection = { performance_type: 'team', view_type: 'comparison', keys: ['1', '2'] };
+  const api = await loadApi(async (url, request) => {
+    assert.equal(request.method, 'POST');
+    assert.deepEqual(JSON.parse(request.body), selection);
+    actions.push(url);
+    return response({ summary: 'Shared.', outdated: false });
+  }, { userId: 25 });
+  for (const action of ['read', 'generate']) {
+    const result = await api.requestPerformanceSummary(action, JSON.stringify(selection));
+    assert.equal(result.summary, 'Shared.');
+  }
+  assert.deepEqual(actions, [
+    'http://localhost:8001/api/performance/summary/read',
+    'http://localhost:8001/api/performance/summary/generate',
+  ]);
+});
+
 test('team summaries encode the selected team and keep the normal match and batch URLs', async () => {
   const urls = [];
   const api = await loadApi(async (url, settings) => {

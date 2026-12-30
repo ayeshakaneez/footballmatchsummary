@@ -1,9 +1,10 @@
 """Match-clock ordering and mixed-format reel assembly. No database imports."""
 import re
-import subprocess
 from pathlib import Path
 
 import cv2
+
+from analysis_control import check_stopped, run_command
 
 CLOCK = re.compile(r'(?<![\d:])(\d{1,3})(?:\s*\+\s*(\d{1,2}))?\s*:\s*([0-5]\d)(?!\d)')
 
@@ -44,6 +45,7 @@ def read_match_clock(video, ocr):
         fps = capture.get(cv2.CAP_PROP_FPS) or 25
         duration = capture.get(cv2.CAP_PROP_FRAME_COUNT) / fps
         for at in (0, 1, 2, 4, 8, 12, 20, 30):
+            check_stopped()
             if at >= duration:
                 break
             capture.set(cv2.CAP_PROP_POS_MSEC, at * 1000)
@@ -135,7 +137,7 @@ def combine_reels(paths, destination):
                 '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
                 '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-shortest', '-movflags', '+faststart', target,
             ]
-            result = subprocess.run(command, capture_output=True, timeout=1800)
+            result = run_command(command, capture_output=True, timeout=1800)
             if result.returncode:
                 error = result.stderr.decode(errors='replace')[-300:]
                 raise RuntimeError('Could not normalize a chunk highlight: ' + error)

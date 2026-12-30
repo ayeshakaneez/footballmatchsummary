@@ -23,6 +23,8 @@ from typing import List, Optional, Sequence
 
 import cv2
 
+from analysis_control import run_command
+
 CRF = 23
 PRESET = "veryfast"
 AUDIO_BITRATE = "128k"
@@ -53,7 +55,7 @@ def probe(path: str) -> Optional[SourceInfo]:
     if not ffprobe:
         return None
     try:
-        completed = subprocess.run(
+        completed = run_command(
             [
                 ffprobe, "-v", "error",
                 "-show_entries", "stream=codec_type,width,height,bit_rate:format=bit_rate",
@@ -89,7 +91,7 @@ def target_bitrate(info: SourceInfo) -> int:
 def _run(command: List[str], timeout: float) -> Optional[str]:
     """Run ffmpeg; None on success, else the tail of its error output."""
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        completed = run_command(command, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         return str(exc)
     if completed.returncode != 0:

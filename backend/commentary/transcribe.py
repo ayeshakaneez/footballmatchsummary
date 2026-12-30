@@ -9,10 +9,11 @@ runs as before.
 
 import os
 import re
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
+
+from analysis_control import check_stopped, run_command
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WHISPER_DIR = os.path.join(ROOT, "models", "whisper")
@@ -34,7 +35,7 @@ def extract_audio(video_path: str, wav_path: str) -> bool:
     ffmpeg = ffmpeg_binary()
     if not ffmpeg:
         return False
-    result = subprocess.run(
+    result = run_command(
         [ffmpeg, "-loglevel", "error", "-y", "-i", video_path, "-vn", "-ac", "1", "-ar", "16000", wav_path],
         capture_output=True,
     )
@@ -48,10 +49,15 @@ def load_whisper(model_size: str = DEFAULT_WHISPER_MODEL):
 
 
 def _timed_words(segments):
-    return [
-        Word(float(w.start), float(w.end), w.word.strip(), float(getattr(w, "probability", 1.0)))
-        for segment in segments for w in (segment.words or []) if w.word.strip()
-    ]
+    # Whisper decodes speech as we read each segment.
+    words = []
+    check_stopped()
+    for segment in segments:
+        check_stopped()
+        for w in segment.words or []:
+            if w.word.strip():
+                words.append(Word(float(w.start), float(w.end), w.word.strip(), float(getattr(w, "probability", 1.0))))
+    return words
 
 
 def _recovers_speech(original, recovered):
@@ -72,6 +78,7 @@ def transcribe_video(video_path: str, model, language: Optional[str] = None, pla
     try:
         if not extract_audio(video_path, wav_path):
             return [], None
+        check_stopped()
         names = list(dict.fromkeys(str(n) for n in player_names if n))
         hints = ', '.join(names)[:1000]
         options = {'initial_prompt': 'Football player names: ' + hints} if hints else {}
@@ -87,6 +94,7 @@ def transcribe_video(video_path: str, model, language: Optional[str] = None, pla
             # Keep the retry prompt stable across database and upload order.
             retry_names = ', '.join(sorted(names, key=str.casefold))[:1000]
             retry_prompt = {'initial_prompt': 'Football player names: ' + retry_names} if retry_names else {}
+            check_stopped()
             try:
                 segments, _ = model.transcribe(
                     wav_path, word_timestamps=True, vad_filter=False, language=detected_language,

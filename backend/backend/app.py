@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .database import Base, engine
 from .schema import ensure_schema
-from .routers import features, players, processing, teams, users, batches, history, favorites
+from .routers import features, players, processing, teams, users, batches, history, favorites, performance
 
 
 # Find the folder beside this file where the backend serves pages and photos.
@@ -43,6 +43,7 @@ app.include_router(features.router)
 app.include_router(batches.router)
 app.include_router(history.router)
 app.include_router(favorites.router)
+app.include_router(performance.router)
 
 
 @app.on_event("startup")

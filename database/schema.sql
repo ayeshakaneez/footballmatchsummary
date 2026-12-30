@@ -73,6 +73,20 @@ CREATE TABLE match_summaries (
 
 GO
 
+CREATE TABLE performance_summaries (
+	summary_id VARCHAR(64) NOT NULL PRIMARY KEY,
+	performance_type VARCHAR(10) NOT NULL,
+	view_type VARCHAR(12) NOT NULL,
+	selected_entities NVARCHAR(MAX) NOT NULL,
+	match_ids NVARCHAR(MAX) NOT NULL,
+	graph_data NVARCHAR(MAX) NOT NULL,
+	summary_text NVARCHAR(MAX) NOT NULL,
+	created_at DATETIME NOT NULL,
+	updated_at DATETIME NOT NULL
+);
+
+GO
+
 CREATE TABLE players (
 	player_id INTEGER NOT NULL IDENTITY, 
 	name NVARCHAR(100) NULL, 

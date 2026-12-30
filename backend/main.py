@@ -4,6 +4,7 @@ import os
 import cv2
 from time import perf_counter
 
+from analysis_control import AnalysisStopped, check_stopped
 from highlights import CLIP_EVENT_TYPES, export_highlights, open_mp4_writer
 from match_config import MatchConfig
 from player_ball_assigner import PlayerBallAssigner
@@ -577,6 +578,8 @@ def _transcribe_commentary(args, config, team_squads):
             args.video, model,
             player_names=[p.get('name') for squad in team_squads.values() for p in squad],
         )
+    except AnalysisStopped:
+        raise
     except Exception as error:  # optional source: no model, no ffmpeg, bad audio
         print(f"Commentary unavailable, running without it: {error}")
         return [], [], None
@@ -817,6 +820,7 @@ def _improve_goal_scorers(
     for event in events:
         if str(event.get("event", "")).lower() != "goal":
             continue
+        check_stopped()
         details = event.setdefault("details", {})
         team_id = int(event.get("team_id", 0) or 0)
         squad = (team_squads or {}).get(team_id) or squad_for(event.get("team_name"))
@@ -862,6 +866,7 @@ def _improve_goal_scorers(
             and len(preliminary.get("scorer_sources") or []) >= 2
         )
         if ocr_fn is not None and not decisive:
+            check_stopped()
             candidates += read_caption_candidates(
                 video_path, moment, fps, ocr_fn, squad, squads=squads, team_id=team_id
             )
@@ -1041,6 +1046,7 @@ def should_calibrate_teams(args) -> bool:
 def process_video(args, progress_cb=None):
     # Heavy model imports are delayed so configuration validation and --help work
     # without initializing Ultralytics/Torch or their user-level cache folders.
+    check_stopped()
     from trackers import Tracker
 
     config = getattr(args, "pipeline_config", None) or PipelineConfig()
@@ -1193,22 +1199,36 @@ def process_video(args, progress_cb=None):
             )
             print(f"Spotting model on, sampling {spotter.sample_fps:g} frames a second")
 
-    team_squads = _team_squads(args, team_names)
-    identity_tracker = _build_identity_tracker(args, team_names, fps, team_squads)
-    commentary_words, commentary_mentions, commentary_language = [], [], None
-    if config.use_commentary and not getattr(args, "no_commentary", False):
-        with metrics.timer("commentary"):
-            commentary_words, commentary_mentions, commentary_language = _transcribe_commentary(
-                args, config, team_squads
-            )
-    possession_log = []
+    def close_video():
+        capture.release()
+        if writer is not None:
+            writer.release()
+        if show_video:
+            cv2.destroyAllWindows()
 
-    if not should_calibrate_teams(args):
-        print("Using the team kit centres confirmed during upload.")
-    elif _calibrate_teams(tracker, team_assigner, args.video, total_frames, fps, height):
-        print("Team kits calibrated from the video; configured colours name the two kits.")
-    else:
-        print("Team kit calibration found no clear second kit; matching configured colours directly.")
+    # A stop during commentary also needs to close the open video.
+    try:
+        check_stopped()
+        team_squads = _team_squads(args, team_names)
+        identity_tracker = _build_identity_tracker(args, team_names, fps, team_squads)
+        commentary_words, commentary_mentions, commentary_language = [], [], None
+        if config.use_commentary and not getattr(args, "no_commentary", False):
+            with metrics.timer("commentary"):
+                commentary_words, commentary_mentions, commentary_language = _transcribe_commentary(
+                    args, config, team_squads
+                )
+        possession_log = []
+
+        check_stopped()
+        if not should_calibrate_teams(args):
+            print("Using the team kit centres confirmed during upload.")
+        elif _calibrate_teams(tracker, team_assigner, args.video, total_frames, fps, height):
+            print("Team kits calibrated from the video; configured colours name the two kits.")
+        else:
+            print("Team kit calibration found no clear second kit; matching configured colours directly.")
+    except Exception:
+        close_video()
+        raise
 
     # Scene signatures are collected during the same sequential decode used
     # for inference. A rolling overlap catches dissolves spanning two batches.
@@ -1269,6 +1289,7 @@ def process_video(args, progress_cb=None):
         tracker.add_position_to_tracks(tracks)
 
         for offset, (frame, original_frame) in enumerate(zip(batch, frame_numbers)):
+            check_stopped()
             single = _frame_tracks(tracks, offset)
             players = single["players"][0]
             referees = single["referees"][0]
@@ -1351,6 +1372,7 @@ def process_video(args, progress_cb=None):
             batch = []
             batch_numbers = []
             while len(batch) < FRAME_BATCH_SIZE and next_scheduled is not None:
+                check_stopped()
                 success, frame = capture.read()
                 if not success:
                     next_scheduled = None
@@ -1379,12 +1401,9 @@ def process_video(args, progress_cb=None):
             if progress_cb is not None:
                 progress_cb(frame_number, total_frames)
     finally:
-        capture.release()
-        if writer is not None:
-            writer.release()
-        if show_video:
-            cv2.destroyAllWindows()
+        close_video()
 
+    check_stopped()
     pending_events.extend(track_events.finish(frame_number))
     from spotting.match_events import fuse_cards, fuse_fouls, spotted_set_pieces, spotting_classes_for
 
@@ -1521,6 +1540,7 @@ def process_video(args, progress_cb=None):
     ordered = sorted(pending_events, key=resolution_order)
     with metrics.timer("scorer_ocr"):
         for event in ordered:
+            check_stopped()
             if not config.name_pass_players and str(event.get("event", "")).lower() in ("pass", "cross"):
                 # features.yaml passer_name: no - the pass is kept, its players
                 # are not named, and no shirt reading is spent on them.
@@ -1578,6 +1598,7 @@ def process_video(args, progress_cb=None):
 
     # One clip per passage of play, cut at the camera shots, with the source
     # audio; the reel joins them.
+    check_stopped()
     if config.highlight_clips:
         with metrics.timer("highlights"):
             highlights = export_highlights(

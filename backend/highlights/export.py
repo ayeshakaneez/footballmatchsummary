@@ -6,6 +6,7 @@ from typing import Iterable, List, Optional, Sequence
 
 import cv2
 
+from analysis_control import check_stopped
 from .encoder import concat_clips, cut_clip, ffmpeg_binary, open_mp4_writer, probe
 from .segments import ClipPlan, plan_clips
 
@@ -30,6 +31,7 @@ def _cut_with_opencv(video_path: str, plan: ClipPlan, destination: str, fps: flo
         capture.set(cv2.CAP_PROP_POS_FRAMES, plan.start)
         try:
             for _ in range(plan.frame_count):
+                check_stopped()
                 success, frame = capture.read()
                 if not success:
                     break
@@ -83,6 +85,7 @@ def export_highlights(
 
     written_paths: List[str] = []
     for number, plan in enumerate(plans, start=1):
+        check_stopped()
         file_name = f"{plan.primary_type}-{number:02d}.mp4"
         path = os.path.join(clip_dir, file_name)
         start_seconds = plan.start / fps

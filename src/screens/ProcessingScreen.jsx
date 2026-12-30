@@ -1,10 +1,10 @@
 import { FouledPlayer } from '../components/MatchEvents';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import {
   fetchTeams, confirmTeams, getJobResult, getJobStatus,
   getBatchStatus, updateChunk, retryBatchHighlight, resolveVideoUrl,
-  forgetAnalysis, getActiveAnalysis, rememberAnalysis,
+  forgetAnalysis, getActiveAnalysis, rememberAnalysis, stopAnalysis,
 } from '../services/api';
 import { goalOrFoulDetails } from '../services/eventVisibility';
 
@@ -107,6 +107,49 @@ function useTeamKits() {
   return { teams, renderKitPhoto };
 }
 
+// One button for a single video, team confirmation and the entire batch.
+function StopAnalysisButton({ type, id, disabled, stopping, setStopping }) {
+  const flags = useOutletContext();
+  const navigate = useNavigate();
+  const dialog = useRef(null);
+  const [error, setError] = useState('');
+  if (!flags.stop_analysis) return null;
+
+  function askToStop() {
+    setError('');
+    dialog.current.showModal();
+  }
+
+  async function confirmStop() {
+    setStopping(true);
+    setError('');
+    try {
+      await stopAnalysis(type, id);
+      // Only change pages if this upload is still on screen.
+      if (dialog.current?.open) navigate('/upload', { replace: true });
+    } catch (err) {
+      setError(err.message);
+      setStopping(false);
+    }
+  }
+
+  return <>
+    <button type="button" className="stop-analysis" disabled={disabled || stopping}
+      onClick={askToStop}>Stop Analysis</button>
+    <dialog ref={dialog} className="stop-dialog" aria-labelledby="stop-title" aria-describedby="stop-message"
+      onCancel={event => { if (stopping) event.preventDefault(); }}>
+      <h2 id="stop-title">Stop analysis?</h2>
+      <p id="stop-message">All results from this upload will be discarded, including any completed chunks.</p>
+      {error && <p role="alert">{error}</p>}
+      {stopping && <p role="status">Stopping analysis and removing results…</p>}
+      <div>
+        <button type="button" disabled={stopping} onClick={() => dialog.current.close()}>Continue</button>
+        <button type="button" className="stop-analysis" disabled={stopping} onClick={confirmStop}>Yes, Stop</button>
+      </div>
+    </dialog>
+  </>;
+}
+
 function ProcessingScreen() {
   // 1. Logic for one video
   const navigate = useNavigate();
@@ -116,6 +159,7 @@ function ProcessingScreen() {
   const [job, setJob] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   // Opening the page from Upload gives us a job ID. On refresh we can resume the saved job.
@@ -126,9 +170,9 @@ function ProcessingScreen() {
     if (!fileName && saved.id === jobId) fileName = saved.fileName;
   }
 
-  // Check the job until it finishes, fails or the user leaves this screen.
+  // Pause progress checks while the server discards this upload.
   useEffect(() => {
-    if (!jobId) return;
+    if (!jobId || stopping) return;
     const controller = new AbortController();
     const signal = controller.signal;
     let timer;
@@ -174,7 +218,7 @@ function ProcessingScreen() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [jobId, fileName, navigate, attempt]);
+  }, [jobId, fileName, navigate, attempt, stopping]);
 
   // Send both names when the user confirms the kits.
   async function submitTeamNames(event) {
@@ -209,7 +253,8 @@ function ProcessingScreen() {
   const status = job?.status;
   const awaitingTeams = status === 'awaiting_team_confirmation';
   const jobEnded = ['completed', 'failed', 'missing'].includes(status);
-  const active = Boolean(jobId && !awaitingTeams && !error && status !== 'failed');
+  const serverStopping = status === 'stopping';
+  const active = Boolean(jobId && !awaitingTeams && !error && !serverStopping && status !== 'failed');
   const teamsConfirmed = ['queued', 'processing', 'completed'].includes(status);
   const finalizing = teamsConfirmed && /summary|highlight|saving|complete/i.test(job?.stage || '');
   let currentStep = 0;
@@ -222,14 +267,17 @@ function ProcessingScreen() {
   const frameStatus = frameMessage(job, finalizing);
   let statusText = frameStatus || job?.stage || 'Connecting to analysis server...';
   if (!jobId) statusText = 'Upload a match video to begin.';
+  if (serverStopping && job.error) statusText = job.error;
 
   let badge = 'LIVE ANALYSIS';
   if (awaitingTeams) badge = 'YOUR TURN';
+  else if (serverStopping) badge = 'STOPPING';
   else if (error) badge = 'PAUSED';
 
   let heading = 'AI is analysing match footage...';
   if (!jobId) heading = 'Start a new analysis';
   else if (error) heading = 'Analysis needs attention';
+  else if (serverStopping) heading = job.error ? 'Clean-up needs attention' : 'Stopping analysis…';
   else if (awaitingTeams) heading = 'Confirm the detected teams';
 
   let screenClass = 'processing-screen';
@@ -348,6 +396,8 @@ function ProcessingScreen() {
         <p>POWERED BY <span aria-hidden="true" /> <strong>FOOTBALL INTELLIGENCE</strong></p>
         {canResume && <>
           <button onClick={() => navigate('/home')}>Home</button>
+          <StopAnalysisButton key={jobId} type="job" id={jobId} disabled={saving || (serverStopping && !job.error)}
+            stopping={stopping} setStopping={setStopping} />
           <small>Return through Upload Match or AI Analyst to continue this analysis.</small>
         </>}
         {!canResume && <button onClick={() => navigate('/upload')}>Back to upload</button>}
@@ -366,14 +416,17 @@ function BatchAnalysis() {
   const [error, setError] = useState('');
   const [statusError, setStatusError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [refresh, setRefresh] = useState(0);
 
   // Keep the previous batch off screen while the new batch loads.
   let batch = null;
   if (savedBatch?.batch_id === batchId) batch = savedBatch;
+  const serverStopping = batch?.status === 'stopping';
 
   // Stop checking this batch when the user leaves or refreshes it.
   useEffect(() => {
+    if (stopping) return;
     const controller = new AbortController();
     const signal = controller.signal;
     let timer;
@@ -406,7 +459,7 @@ function BatchAnalysis() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [batchId, refresh]);
+  }, [batchId, refresh, stopping]);
 
   // The reel belongs to the whole batch. Teams, retry and exclude belong to one chunk.
   async function sendBatchAction(action, chunkId, names) {
@@ -428,6 +481,7 @@ function BatchAnalysis() {
 
   let reelMessage = 'Your match will open when all included videos finish processing.';
   if (batch?.status === 'assembling') reelMessage = 'Preparing the match highlight reel…';
+  if (serverStopping) reelMessage = 'This batch will not produce a highlight reel.';
 
   let teamInstructions = 'Name the team wearing each kit in this clip.';
   if (batch?.shared_team_reference) {
@@ -468,8 +522,9 @@ function BatchAnalysis() {
     const inputs = teamNames[key] || {};
     const result = chunk.result;
     const events = result?.events || [];
-    const needsTeams = chunk.status === 'awaiting_team_confirmation' && !chunk.excluded;
-    const canRetry = chunk.status === 'failed' && !chunk.excluded;
+    const canEdit = !chunk.excluded && !serverStopping;
+    const needsTeams = chunk.status === 'awaiting_team_confirmation' && canEdit;
+    const canRetry = chunk.status === 'failed' && canEdit;
     const finished = chunk.status === 'completed';
     let statusText = chunk.stage || chunk.status;
     if (chunk.excluded) statusText = 'Excluded from the match';
@@ -549,7 +604,8 @@ function BatchAnalysis() {
         {result?.match_id && <Link to="/summary" state={{ matchId: result.match_id }}>Open this chunk’s full results</Link>}
         */}
         {events.length === 0 && <p>No enabled events detected in this chunk.</p>}
-        {events.map(renderEvent)}
+        {/* Release video previews before the server removes the files. */}
+        {!stopping && !serverStopping && events.map(renderEvent)}
       </>}
     </article>;
   }
@@ -557,9 +613,14 @@ function BatchAnalysis() {
   return <main className="batch-screen">
     <style>{processingCss}</style>
     <nav><Link to="/home">Home</Link> · <Link to="/upload">Upload videos</Link></nav>
-    <h1>Match chunks</h1>
+    <header className="batch-heading">
+      <h1>Match chunks</h1>
+      {batch && <StopAnalysisButton key={batchId} type="batch" id={batchId} disabled={busy || (serverStopping && !batch.error)}
+        stopping={stopping} setStopping={setStopping} />}
+    </header>
     {!batch && !statusError && <p role="status">Loading your batch…</p>}
-    {batch && <p role="status">{batch.completed} of {batch.total} included chunks analysed</p>}
+    {batch && !serverStopping && <p role="status">{batch.completed} of {batch.total} included chunks analysed</p>}
+    {serverStopping && <p role="status">{batch.error || 'Stopping analysis and removing results…'}</p>}
     {statusError && <p role="alert">{statusError}</p>}
     {error && <p role="alert">{error}</p>}
     <datalist id="batch-teams">
@@ -691,6 +752,19 @@ const processingCss = `
 .batch-event { margin-top: 12px; padding: 12px; border: 1px solid #dfebe3; border-radius: 10px; }
 .batch-event summary { cursor: pointer; }
 @media (max-width: 560px) { .batch-kits { grid-template-columns: 1fr; } .batch-card { padding: 16px; } }
+
+/* Stop Analysis and the confirmation popup */
+.batch-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.stop-dialog { width: min(390px, calc(100% - 32px)); margin: auto; padding: 24px; border: 0; border-radius: 20px; text-align: left; color: var(--text-primary); }
+.stop-dialog::backdrop { background: #0d1b1080; }
+.stop-dialog h2 { font-size: 20px; }
+.stop-dialog p { margin-top: 12px; line-height: 1.5; font-size: 14px; }
+.stop-dialog [role=alert] { color: #a32620; }
+.stop-dialog div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.stop-dialog button { padding: 12px 18px; margin: 0; border-radius: 12px; color: #146c2e; background: #e7f5eb; font-weight: 600; }
+button.stop-analysis { padding: 12px 18px; margin: 0; border-radius: 12px; color: white; background: #ba2828; font-weight: 600; }
+button.stop-analysis:hover:not(:disabled) { background: #991e1e; }
+button.stop-analysis:disabled, .stop-dialog button:disabled { opacity: .55; cursor: wait; }
 `;
 // #endregion
 

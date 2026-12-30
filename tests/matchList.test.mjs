@@ -42,7 +42,7 @@ async function setup(props = {}, flags = {}, component = './MatchList', exportNa
       },
     },
     'react-router-dom': {
-      Link: ({ to, children }) => createElement('a', { href: to }, children),
+      Link: ({ to, state, children }) => createElement('a', { href: to, 'data-team-id': state?.teamId }, children),
       useNavigate: () => (path, options) => routes.push({ path, ...options?.state }),
       useOutletContext: () => flags,
     },
@@ -192,8 +192,8 @@ test('Optional performance links open each team by ID and respect the team flag'
   ] };
   const show = await setup({ match }, { team_performance: true }, './MatchCard', 'PerformanceButton');
   const html = show.render();
-  assert.ok(html.includes('href="/performance?team=&amp;id=42">France performance'));
-  assert.ok(html.includes('href="/performance?team=&amp;id=15">Argentina performance'));
+  assert.ok(html.includes('href="/performance" data-team-id="42">France performance'));
+  assert.ok(html.includes('href="/performance" data-team-id="15">Argentina performance'));
   assert.equal(show.requests.length, 0);
   const hide = await setup({ match }, { team_performance: false, player_performance: true }, './MatchCard', 'PerformanceButton');
   assert.equal(hide.render(), '');
@@ -205,5 +205,5 @@ test('Optional performance links open each team by ID and respect the team flag'
 test('A name-only team uses the same key as the performance screen', async () => {
   const match = { matchId: 25, teams: [{ teamName: 'São Paulo' }] };
   const team = await setup({ match }, { team_performance: true }, './MatchCard', 'PerformanceButton');
-  assert.ok(team.render().includes('id=sao%20paulo'));
+  assert.ok(team.render().includes('href="/performance" data-team-id="sao paulo"'));
 });

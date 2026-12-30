@@ -8,19 +8,21 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import text
 
 from . import processing
 from .. import match_lineups, written_summary
 from ..schemas import TeamConfirmationRequest
+from analysis_control import AnalysisStopped, check_stopped
 from batch_video import batch_ready, ordered_chunks, read_match_clock, combine_reels
 from feature_flags import load_features, separate_reels_enabled
 from highlights.export import EVENT_REEL_FILES
@@ -147,6 +149,8 @@ def update_from_job(job):
         return
     with LOCK:
         state = _load(batch_id)
+        if state['status'] == 'stopping':
+            return
         row = None
         for chunk in state['chunks']:
             if chunk['job_id'] == job['job_id']:
@@ -183,6 +187,8 @@ def _detect(batch_id, chunk_id):
     """Read the clock and either ask for kits or reuse the confirmed ones."""
     with LOCK:
         state = _load(batch_id)
+        if state['status'] != 'processing':
+            return
         row = _chunk(state, chunk_id)
         if state.get('shared_team_reference') and state.get('active_chunk_id') != chunk_id:
             return
@@ -201,17 +207,23 @@ def _detect(batch_id, chunk_id):
             engine = processing.model_cache.paddle_ocr()
             reader = paddle_ocr_fn(engine) if engine is not None else None
             clock = read_match_clock(source, reader)
+        except AnalysisStopped:
+            return
         except Exception as exc:
             # Optional ordering evidence must never prevent event analysis.
             clock = None
             print(f'Match clock unavailable; using upload order: {exc}')
         with LOCK:
+            if state['status'] == 'stopping':
+                return
             row['clock'] = clock
             _save(state)
         if reference:
             processing._process_job(job_id)
         else:
             processing._detect_team_candidates(job_id)
+    except AnalysisStopped:
+        return
     except Exception as exc:
         processing._set_job(job_id, status='failed', stage='Chunk needs attention', error=str(exc))
 
@@ -243,12 +255,50 @@ def _assemble_event_reels(batch_id, ordered):
             logging.warning('Using individual %s highlights for %s: %s', event_type, batch_id, error)
 
 
+def _save_batch_matches(state):
+    """Commit all videos together, only once the last highlight has been made."""
+    if not state.get('save_together'):
+        return
+    pending = []
+    for row in state['chunks']:
+        if not row.get('excluded') and not row['result'].get('match_id'):
+            pending.append(row)
+    if not pending:
+        return
+
+    saved = []
+    with processing.SessionLocal() as db:
+        for row in pending:
+            check_stopped()
+            job = row['job']
+            result = row['result']
+            # A restart can happen between the SQL commit and writing state.json.
+            query = text("SELECT match_id FROM matches WHERE job_id = :job_id")
+            match_id = db.execute(query, {'job_id': job['job_id']}).scalar()
+            if match_id is None:
+                if result.get('lineup'):
+                    job = dict(job)
+                    job['match_lineup'] = match_lineups.validate_teams(
+                        result['lineup']['id'], job['team_a_name'], job['team_b_name'])
+                # JSON stores team numbers as strings after a restart.
+                scores = {int(team): score for team, score in job['scores'].items()}
+                match_id = processing._persist_match(job, result['events'], job['fps'], scores, db=db)
+            saved.append((result, match_id))
+        db.commit()
+
+    for result, match_id in saved:
+        result['match_id'] = match_id
+        result['db_response'] = {'success': True, 'matchId': match_id}
+
+
 def _assemble(batch_id):
     """Join highlights outside the lock so the app can still request progress."""
     try:
         separate = separate_reels_enabled()
         with LOCK:
             state = _load(batch_id)
+            if state['status'] == 'stopping':
+                return
             if not batch_ready(state['chunks']):
                 raise RuntimeError('Every included chunk must finish before assembly.')
             ordered = ordered_chunks(state['chunks'])
@@ -279,6 +329,9 @@ def _assemble(batch_id):
             if separate:
                 _assemble_event_reels(batch_id, ordered)
         with LOCK:
+            if state['status'] == 'stopping':
+                return
+            _save_batch_matches(state)
             state['status'] = 'completed'
             state['reel_url'] = f'/api/batches/{batch_id}/highlight' if paths else None
             state['error'] = None
@@ -289,9 +342,13 @@ def _assemble(batch_id):
             source = Path(row['source']).resolve()
             if _folder(batch_id).resolve() in source.parents:
                 source.unlink(missing_ok=True)
+    except AnalysisStopped:
+        return
     except Exception as exc:
         with LOCK:
             state = _load(batch_id)
+            if state['status'] == 'stopping':
+                return
             state['status'] = 'assembly_failed'
             state['error'] = str(exc)
             _save(state)
@@ -333,6 +390,7 @@ def _create_chunk_job(state, chunk):
         job = processing._jobs[job_id]
         # Copy shared form values from the batch to each video job.
         job['batch_id'] = state['batch_id']
+        job['save_with_batch'] = state.get('save_together', False)
         job['fixture_id'] = state.get('fixture_id')
         job['status'] = 'queued'
         chunk['job'] = dict(job)
@@ -371,6 +429,7 @@ async def submit_batch(
         'error': None,
         'fixture_id': fixture_id,
         'shared_team_reference': True,
+        'save_together': flags.get('stop_analysis', False),
     }
     written = []
     try:
@@ -460,6 +519,75 @@ def batch_status(batch_id: str):
         return _public(state)
 
 
+@router.post('/{batch_id}/stop')
+def stop_batch(batch_id: str, request: Request):
+    processing.check_stop_enabled(request)
+    with LOCK:
+        state = _load(batch_id)
+        if state['status'] == 'completed':
+            raise HTTPException(409, 'This match has already finished.')
+        if state['status'] == 'stopping' and not state.get('error'):
+            raise HTTPException(409, 'This batch is already stopping.')
+
+        # Save the stop first. A restart must never resume the next clip.
+        state.update(status='stopping', active_chunk_id=None, error=None)
+        _save(state)
+        job_ids = _batch_jobs(state)
+        with processing._jobs_lock:
+            for job_id in job_ids:
+                job = processing._jobs.get(job_id)
+                if job and job.get('batch_id') == batch_id:
+                    job.update(status='stopping', stage='Stopping analysis')
+
+    # The worker needs the lock to exit, so wait outside it.
+    processing.job_queue.stop(job_ids | {batch_id})
+    with LOCK:
+        _discard_batch(state)
+    return {'status': 'stopped'}
+
+
+def _batch_jobs(state):
+    jobs = {chunk['job_id'] for chunk in state['chunks']}
+    jobs.update(state.get('previous_jobs', []))
+    return jobs
+
+
+def _discard_batch(state):
+    """Clean up this stopped upload only. Safe to retry after a restart."""
+    from . import history
+
+    batch_id = state['batch_id']
+    job_ids = _batch_jobs(state)
+    folder = _folder(batch_id)
+    try:
+        if folder.resolve() != ROOT.resolve() / batch_id:
+            raise ValueError('Invalid batch folder.')
+
+        # Older uploads may have saved a clip before Stop Analysis was enabled.
+        # Look it up by its own job ID, never by the team or filename.
+        history.forget_jobs(job_ids)
+        with processing.SessionLocal() as db:
+            for job_id in job_ids:
+                query = text("SELECT match_id FROM matches WHERE job_id = :job_id")
+                match_id = db.execute(query, {'job_id': job_id}).scalar()
+                if match_id is not None:
+                    history.delete_results(db, match_id, batch_id, job_id)
+                    history.clear_card_favorites(db, 'match:' + str(match_id))
+            db.execute(text("DELETE FROM match_summaries WHERE batch_id = :id"), {'id': batch_id})
+            history.clear_card_favorites(db, 'batch:' + batch_id)
+            db.commit()
+
+        for job_id in job_ids:
+            processing.remove_job_media(job_id)
+        shutil.rmtree(folder)
+        STATES.pop(batch_id, None)
+    except Exception as error:
+        logging.exception('Could not finish stopping batch %s', batch_id)
+        state['error'] = 'Analysis stopped. Please retry removing this upload.'
+        _save(state)
+        raise HTTPException(500, state['error']) from error
+
+
 @router.post('/{batch_id}/chunks/{chunk_id}/teams', status_code=202)
 def confirm_chunk(batch_id: str, chunk_id: str, payload: TeamConfirmationRequest):
     with LOCK:
@@ -500,6 +628,7 @@ def retry_chunk(batch_id: str, chunk_id: str):
             return {'status': 'completed'}
         if not Path(row['source']).is_file():
             raise HTTPException(409, 'Source video is unavailable; upload a new batch.')
+        state.setdefault('previous_jobs', []).append(row['job_id'])
         _create_chunk_job(state, row)
         row.update(status='queued', stage='Queued for retry', error=None, result=None,
                    progress_percent=0, team_candidates=None, clock=None)
@@ -821,6 +950,13 @@ def restore_batches():
         for path in ROOT.glob('*/state.json'):
             try:
                 state = json.loads(path.read_text(encoding='utf-8'))
+                if state['status'] == 'stopping':
+                    try:
+                        _discard_batch(state)
+                    except HTTPException:
+                        # The user can retry clean-up from the batch screen.
+                        pass
+                    continue
                 _restore_kit_reference(state)
                 waiting_chunk_id = None
                 for row in state['chunks']:

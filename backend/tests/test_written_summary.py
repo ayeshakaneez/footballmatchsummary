@@ -193,3 +193,69 @@ class WrittenSummaryTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as caught:
                     summary.generate_summary(match)
                 self.assertEqual(caught.exception.status_code, expected)
+
+
+class PerformanceSummaryTests(unittest.TestCase):
+    @staticmethod
+    def gemma_reply(url, **options):
+        fields = options["json"]["format"]["properties"]
+        # Return one allowed phrasing for each record.
+        lines = {name: field["enum"][0] for name, field in fields.items()}
+        return httpx.Response(200, json={"message": {"content": json.dumps(lines)}})
+
+    def test_breakdown_uses_every_match_and_omits_private_details(self):
+        matches = [{"goals": 0, "fouls": 0, "file": "private.mp4"} for _ in range(17)]
+        matches.append({"goals": 2, "fouls": 1})
+        row = {"name": "Chelsea", "goals": 2, "fouls": 1, "matches": matches}
+        with patch("httpx.Client.post", side_effect=self.gemma_reply) as post:
+            result = summary.generate_performance_summary([row], "team", "breakdown")
+        self.assertEqual(result, "Chelsea scored 2 goals and committed 1 foul in 18 saved matches. "
+                                 "They scored in 1 of those 18 matches.")
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(post.call_args.args[0], summary.CHAT_URL)
+        self.assertEqual(payload["model"], "gemma3:4b")
+        self.assertNotIn("private.mp4", str(payload))
+
+    def test_player_team_and_assists_are_shown_only_when_supplied(self):
+        row = {"name": "Alex", "team": "France", "goals": 1, "fouls": 0, "assists": 1,
+               "matches": [{"goals": 1, "fouls": 0, "assists": 1}]}
+        with patch("httpx.Client.post", side_effect=self.gemma_reply):
+            result = summary.generate_performance_summary([row], "player", "breakdown")
+            self.assertIn("Alex (France) scored 1 goal, provided 1 assist and committed no fouls", result)
+            row.pop("assists")
+            row["team"] = "All teams"
+            result = summary.generate_performance_summary([row], "player", "breakdown")
+            self.assertNotIn("assist", result)
+            self.assertNotIn("France", result)
+
+    def test_long_comparison_includes_every_record_and_one_group_observation(self):
+        rows = [{"name": f"Club {n}", "goals": n, "fouls": 0, "matches": [{"goals": n, "fouls": 0}]}
+                for n in range(14)]
+        with patch("httpx.Client.post", side_effect=self.gemma_reply) as post:
+            result = summary.generate_performance_summary(rows, "team", "comparison")
+        self.assertIn("Club 0 scored no goals", result)
+        for n in range(1, 14):
+            self.assertIn(f"Club {n} scored {n} goal", result)
+        self.assertEqual(post.call_count, 2)
+        self.assertTrue(result.endswith("Club 13 scored the most goals in this group."))
+
+    def test_consistency_describes_the_entire_record(self):
+        row = {"name": "Sunderland", "goals": 6, "fouls": 0,
+               "matches": [{"goals": 1, "fouls": 0}] * 6}
+        with patch("httpx.Client.post", side_effect=self.gemma_reply):
+            result = summary.generate_performance_summary([row], "team", "breakdown")
+        self.assertIn("committed no fouls in 6 saved matches", result)
+        self.assertIn("scored once in every match", result)
+
+    def test_offline_timeout_unverified_text_and_busy_model_allow_retry(self):
+        row = {"name": "Alex", "goals": 1, "fouls": 0, "matches": [{"goals": 1, "fouls": 0}]}
+        wrong = {"message": {"content": json.dumps({"record_1": "Alex scored 50 goals."})}}
+        with summary.generation_slot, self.assertRaises(HTTPException) as busy:
+            summary.generate_performance_summary([row], "player", "comparison")
+        self.assertEqual(busy.exception.status_code, 429)
+        for reply, expected in [(httpx.ConnectError("offline"), 503), (httpx.ReadTimeout("timeout"), 504),
+                                (httpx.Response(200, json=wrong), 502), (httpx.Response(404), 503)]:
+            with self.subTest(reply=reply), patch("httpx.Client.post", side_effect=[reply]):
+                with self.assertRaises(HTTPException) as caught:
+                    summary.generate_performance_summary([row], "player", "comparison")
+                self.assertEqual(caught.exception.status_code, expected)

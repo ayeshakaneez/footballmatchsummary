@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { fetchFeatures, signOut } from './services/api';
 import { databaseFavoritesEnabled } from './services/favorites';
@@ -12,10 +12,12 @@ import UploadScreen from './screens/UploadScreen';
 import ProcessingScreen, { BatchAnalysis } from './screens/ProcessingScreen';
 import MatchSummaryScreen from './screens/MatchSummaryScreen';
 import MatchHistoryScreen from './screens/MatchHistoryScreen';
-import PerformanceScreen from './screens/PerformanceScreen';
 import HomeScreen from './screens/HomeScreen';
 import PlayerPhotos from './screens/PlayerPhotos';
 import AboutScreen from './screens/aboutscreen';
+
+// Load Recharts only when someone opens Performance.
+const PerformanceScreen = lazy(() => import('./screens/PerformanceScreen'));
 
 export default function App() {
   return (
@@ -36,7 +38,11 @@ export default function App() {
             <Route path="/home" element={<HomeScreen />} />
             <Route path="/predictions" element={<MatchHistoryScreen />} />
             <Route path="/favorites" element={<MatchHistoryScreen favoritesOnly />} />
-            <Route path="/performance" element={<PerformanceScreen />} />
+            <Route path="/performance" element={
+              <Suspense fallback={<p role="status">Loading performance…</p>}>
+                <PerformanceScreen />
+              </Suspense>
+            } />
             <Route path="/player-photos" element={<PlayerPhotos />} />
             <Route path="/summary" element={<MatchSummaryScreen />} />
             <Route path="/summary/batch/:batchId" element={<MatchSummaryScreen />} />

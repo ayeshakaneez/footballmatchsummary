@@ -9,6 +9,7 @@ import supervision as sv
 from ultralytics import YOLO
 
 sys.path.append('../')
+from analysis_control import check_stopped
 from utils import get_center_of_bbox, get_bbox_width, get_foot_position
 
 
@@ -299,6 +300,7 @@ class Tracker:
         """
         per_frame = []
         for start in range(0, len(frames), DETECT_BATCH_SIZE):
+            check_stopped()
             batch = frames[start:start + DETECT_BATCH_SIZE]
             size = imgsz or self._image_size_for(batch[0])
             results = self.model.predict(batch, conf=conf, imgsz=size, verbose=False)
@@ -349,6 +351,7 @@ class Tracker:
             self.ball_image_size = choose_ball_image_size(width, height)
         candidates = []
         for i in range(0, len(frames), DETECT_BATCH_SIZE):
+            check_stopped()
             started = perf_counter()
             results = self.ball_model.predict(
                 frames[i:i + DETECT_BATCH_SIZE],
@@ -377,6 +380,7 @@ class Tracker:
             conf = DETECT_CONFIDENCE if self.ball_model is not None else BALL_CONFIDENCE
 
         for i in range(0, len(frames), DETECT_BATCH_SIZE):
+            check_stopped()
             batch = frames[i:i + DETECT_BATCH_SIZE]
             size = imgsz or self._image_size_for(batch[0])
             # The model runs at the ball's low threshold; people are filtered back

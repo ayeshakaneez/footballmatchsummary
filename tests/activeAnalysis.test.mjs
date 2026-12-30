@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
+import { createElement, Fragment, useRef } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { transformWithOxc } from 'vite';
 
-async function setup() {
+async function setup(fetch) {
   const entries = new Map();
   const storage = {
     getItem: key => entries.get(key) ?? null,
@@ -41,7 +43,7 @@ async function setup() {
   const window = new EventTarget();
   window.location = { hostname: 'localhost' };
   const context = vm.createContext({
-    window, Event, AbortController, DOMException, localStorage: storage, XMLHttpRequest: UploadRequest,
+    window, Event, AbortController, DOMException, localStorage: storage, XMLHttpRequest: UploadRequest, fetch,
   });
   const events = await readFile(new URL('../src/services/eventVisibility.js', import.meta.url), 'utf8');
   const source = await readFile(new URL('../src/services/api.js', import.meta.url), 'utf8');
@@ -238,4 +240,140 @@ test('a failed network transfer lets the same account retry', async () => {
   requests[1].resolve({ job_id: 'retried' });
   await retry;
   assert.equal(tracker.getUploadState().id, 'retried');
+});
+
+// Run the real processing screens with a simulated browser dialog and server.
+async function openProcessing(type, enabled, status = 'processing', error = null) {
+  const id = type + '-25';
+  const posts = [];
+  const routes = [];
+  const reply = Promise.withResolvers();
+  const { tracker } = await setup(async (url, options) => {
+    const path = new URL(url).pathname;
+    if (options.method === 'POST') {
+      posts.push(path);
+      return reply.promise;
+    }
+    if (path === '/api/teams') return Response.json([]);
+    if (status === 'missing') return Response.json({ detail: 'Not found' }, { status: 404 });
+    if (type === 'job') return Response.json({ status, error });
+    return Response.json({ batch_id: id, status, error, total: 2, completed: 1, chunks: [
+      { index: 0, chunk_id: 'a', status: 'completed', result: { events: [{ clip_url: '/a.mp4' }] } },
+      { index: 1, chunk_id: 'b', status: 'processing' },
+    ] });
+  });
+  tracker.rememberAnalysis(type, id);
+  const controls = {};
+  const dialog = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
+  function element(tag, props, ...children) {
+    if (tag === 'dialog') props.ref.current = dialog;
+    if (tag === 'button') controls[children[0]] = props;
+    return createElement(tag, props, ...children);
+  }
+  const state = [];
+  let index;
+  let mounted = false;
+  const imports = {
+    react: {
+      useRef,
+      useEffect(effect) { if (!mounted) effect(); },
+      useState(initial) {
+        const key = index++;
+        if (!(key in state)) state[key] = typeof initial === 'function' ? initial() : initial;
+        return [state[key], value => { state[key] = value; }];
+      },
+    },
+    'react-router-dom': {
+      Link: 'a', Navigate: () => null, useLocation: () => ({}), useParams: () => ({ batchId: id }),
+      useNavigate: () => path => routes.push(path), useOutletContext: () => ({ stop_analysis: enabled }),
+    },
+    '../components/MatchEvents': { FouledPlayer: () => null },
+    '../services/eventVisibility': { goalOrFoulDetails: () => null },
+    '../services/api': tracker,
+  };
+  const source = await readFile(new URL('../src/screens/ProcessingScreen.jsx', import.meta.url), 'utf8');
+  const { code } = await transformWithOxc(source, 'ProcessingScreen.jsx', {
+    jsx: { runtime: 'classic', pragma: 'element', pragmaFrag: 'Fragment' },
+  });
+  const context = vm.createContext({ element, Fragment, AbortController, setTimeout() {} });
+  const screen = new vm.SourceTextModule(code, { context });
+  await screen.link(name => new vm.SyntheticModule(Object.keys(imports[name]), function () {
+    for (const [key, value] of Object.entries(imports[name])) this.setExport(key, value);
+  }, { context }));
+  await screen.evaluate();
+  function render() {
+    index = 0;
+    const page = type === 'job' ? screen.namespace.default : screen.namespace.BatchAnalysis;
+    return renderToStaticMarkup(createElement(page));
+  }
+  render();
+  mounted = true;
+  await new Promise(resolve => setImmediate(resolve));
+  render();
+  return { controls, dialog, tracker, reply, posts, routes, render };
+}
+
+test('Stop Analysis respects its own flag on single, kit and batch screens', async () => {
+  for (const [type, status] of [['job', 'processing'], ['job', 'awaiting_team_confirmation'], ['batch', 'processing']]) {
+    const off = await openProcessing(type, false, status);
+    assert.doesNotMatch(off.render(), />Stop Analysis</);
+    const on = await openProcessing(type, true, status);
+    assert.match(on.render(), />Stop Analysis</);
+    on.controls['Stop Analysis'].onClick();
+    assert.equal(on.dialog.open, true);
+    on.controls.Continue.onClick();
+    assert.equal(on.dialog.open, false);
+    assert.deepEqual(on.posts, []);
+    assert.equal(on.tracker.getActiveAnalysis().type, type);
+  }
+});
+
+test('only a confirmed stop discards the active upload and returns to Upload', async () => {
+  for (const type of ['job', 'batch']) {
+    const app = await openProcessing(type, true);
+    if (type === 'batch') assert.match(app.render(), /<video/);
+    app.controls['Stop Analysis'].onClick();
+    const pending = app.controls['Yes, Stop'].onClick();
+    assert.deepEqual(app.posts, [type === 'job' ? '/api/processing/stop/job-25' : '/api/batches/batch-25/stop']);
+    assert.equal(app.tracker.getActiveAnalysis().type, type);
+    assert.deepEqual(app.routes, []);
+    assert.doesNotMatch(app.render(), /<video/);
+    assert.equal(app.controls['Yes, Stop'].disabled, true);
+    app.reply.resolve(Response.json({ status: 'stopped' }));
+    await pending;
+    assert.equal(app.tracker.getActiveAnalysis(), null);
+    assert.deepEqual(app.routes, ['/upload']);
+  }
+});
+
+test('a blocked, late or unconfirmed stop keeps the job available and displays an error', async () => {
+  for (const status of [403, 409, 500, 200]) {
+    const app = await openProcessing('job', true);
+    app.controls['Stop Analysis'].onClick();
+    const pending = app.controls['Yes, Stop'].onClick();
+    app.reply.resolve(Response.json({ detail: 'Cannot stop' }, { status }));
+    await pending;
+    assert.match(app.render(), /role="alert"/);
+    assert.equal(app.controls['Yes, Stop'].disabled, false);
+    assert.equal(app.tracker.getActiveAnalysis().id, 'job-25');
+    assert.deepEqual(app.routes, []);
+  }
+});
+
+test('an analysis already removed in another tab is not resumed', async () => {
+  for (const type of ['job', 'batch']) {
+    const app = await openProcessing(type, true, 'missing');
+    assert.equal(app.tracker.getActiveAnalysis(), null);
+    assert.doesNotMatch(app.render(), />Stop Analysis</);
+  }
+});
+
+test('a refresh during cleanup disables a second stop until the server reports a retryable error', async () => {
+  for (const type of ['job', 'batch']) {
+    const pending = await openProcessing(type, true, 'stopping');
+    assert.equal(pending.controls['Stop Analysis'].disabled, true);
+    const failed = await openProcessing(type, true, 'stopping', 'Retry clean-up');
+    assert.match(failed.render(), /Retry clean-up/);
+    assert.equal(failed.controls['Stop Analysis'].disabled, false);
+  }
 });

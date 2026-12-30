@@ -173,9 +173,8 @@ export function PerformanceButton({ match }) {
     if (!name) continue;
     let id = team.teamId;
     if (id == null) id = searchName(name);
-    const page = '/performance?team=&id=' + encodeURIComponent(id);
     links.push(
-      <Link key={id} to={page} onClick={event => event.stopPropagation()}>
+      <Link key={id} to="/performance" state={{ teamId: id }} onClick={event => event.stopPropagation()}>
         {name} performance
       </Link>
     );

@@ -20,6 +20,25 @@ def _write(text):
 
 
 class LoadFeaturesTests(unittest.TestCase):
+    def test_summary_graphs_are_independent_and_leave_detection_alone(self):
+        names = ("match_team_graph", "match_player_graph", "history_team_graph", "history_player_graph")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "features.yaml"
+            for settings in product(("yes", "no"), repeat=4):
+                switches = dict(zip(names, settings))
+                path.write_text("".join(f"{key}:\n  enabled: {value}\n" for key, value in switches.items()))
+                flags = load_features(path, log=False)
+                expected = {key: value == "yes" for key, value in switches.items()}
+                self.assertEqual(flags, {**DEFAULTS, **expected})
+                self.assertEqual(visible_event_types(flags), visible_event_types(DEFAULTS))
+
+    def test_stop_analysis_does_not_change_detection_or_other_switches(self):
+        for value in ("yes", "no"):
+            path = _write(f"stop_analysis:\n  enabled: {value}\n")
+            flags = load_features(path, log=False)
+            self.assertEqual(flags, dict(DEFAULTS, stop_analysis=value == "yes"))
+            self.assertEqual(visible_event_types(flags), visible_event_types(DEFAULTS))
+
     def test_authentication_only_changes_the_account_switch(self):
         self.assertTrue(DEFAULTS["authentication"])
         with tempfile.TemporaryDirectory() as folder:
@@ -182,6 +201,38 @@ class LoadFeaturesTests(unittest.TestCase):
                     self.assertTrue(flags["team_performance"])
                     self.assertTrue(flags["player_performance"])
                     self.assertEqual(visible_event_types(flags), ["goal", "foul"])
+
+    def test_performance_view_switches_are_independent(self):
+        switches = ("performance_comparison", "performance_line_graph",
+                    "performance_bar_graph", "performance_match_table")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "features.yaml"
+            for key in switches:
+                self.assertTrue(DEFAULTS[key])
+                for value in ("yes", "no"):
+                    path.write_text(f"{key}:\n  enabled: {value}\n", encoding="utf-8")
+                    flags = load_features(path, log=False)
+                    expected = DEFAULTS.copy()
+                    expected[key] = value == "yes"
+                    self.assertEqual(flags, expected)
+                    self.assertEqual(visible_event_types(flags), visible_event_types(DEFAULTS))
+
+    def test_performance_summary_switches_leave_match_summaries_and_detection_alone(self):
+        self.assertTrue(DEFAULTS["performance_summary"])
+        self.assertTrue(DEFAULTS["save_performance_summary"])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "features.yaml"
+            for generate, save in product(("yes", "no"), repeat=2):
+                path.write_text(
+                    f"performance_summary:\n  enabled: {generate}\n"
+                    f"save_performance_summary:\n  enabled: {save}\n",
+                    encoding="utf-8",
+                )
+                flags = load_features(path, log=False)
+                expected = dict(DEFAULTS, performance_summary=generate == "yes",
+                                save_performance_summary=save == "yes")
+                self.assertEqual(flags, expected)
+                self.assertEqual(visible_event_types(flags), visible_event_types(DEFAULTS))
 
     def test_initial_lists_and_charts_do_not_disable_a_selected_record(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -14,6 +14,23 @@ For ordinary API calls, `request(method, path, options)` sends JSON or a photo f
 
 Both modes request `GET /api/history` without a user filter. The optional `user_id` query parameter is still available to API callers. This React switch does not change server permissions. The existing deletion switch remains independent.
 
+## Stop Analysis
+
+The `stop_analysis` switch controls the shared React button and both local POST routes.
+`/api/processing/stop/{job_id}` stops a single video. `/api/batches/{batch_id}/stop`
+stops the whole batch. A completed match or a request to stop just one batch member
+returns 409. A disabled switch returns 403.
+
+The queue cancels pending tasks and signals the active worker to stop between model
+steps. The server waits for file handles to close before removing this upload's media.
+React clears the matching saved ID after the server confirms success.
+
+With the switch on at upload, a batch keeps event previews in its temporary state
+until the reel is ready. The server commits the included clips in one transaction.
+With the switch off, new batches use the original per-clip commits. If an older upload
+is stopped, the server checks its job IDs and removes any saved clip results.
+Startup finishes interrupted batch cancellations before restoring other work.
+
 ## SQL in the Python backend
 
 Application queries use SQLAlchemy sessions to execute SQL strings with named
@@ -533,6 +550,10 @@ the YAML value is missing. Check `GET /api/features` for the active settings.
 | `show_assister_on_goal` | Assister under each goal on Match Summary | no | - | yes |
 | `summary_team_filter` | Filter Match Summary by team | no | - | yes |
 | `summary_team_chips` | Team chips in the Match Summary header | no | - | yes |
+| `match_team_graph` | Current Match - team graph | no | - | yes |
+| `match_player_graph` | Current Match - player graph | no | - | yes |
+| `history_team_graph` | Track Record - team graph | no | - | yes |
+| `history_player_graph` | Track Record - player graph | no | - | yes |
 | `save_written_summary` | Save written summaries in the database | yes | - | yes |
 | `show_goal_build_up` | Last three connected passes before each goal | no | - | yes |
 | `detect_shots` | Shots on target | no | `shot` | no |
@@ -552,6 +573,12 @@ the YAML value is missing. Check `GET /api/features` for the active settings.
 | `performance_include_assisters` | Include saved assists in player performance | no | - | no |
 | `team_performance_chart` | Team goals and fouls chart | yes | - | yes |
 | `player_performance_chart` | Player goals and fouls chart | yes | - | yes |
+| `performance_comparison` | Compare selected teams or players | yes | - | yes |
+| `performance_line_graph` | Performance line graph | yes | - | yes |
+| `performance_bar_graph` | Performance bar graph | yes | - | yes |
+| `performance_match_table` | Show match table in Match breakdown | yes | - | yes |
+| `performance_summary` | Generate overall Performance summaries | yes | - | yes |
+| `save_performance_summary` | Save and retrieve Performance summaries | yes | - | yes |
 | `show_teams_initially` | Open with the team list | no | - | no |
 | `show_team_chart_initially` | Open with the team comparison chart | no | - | no |
 | `show_players_initially` | Open with the player list | no | - | no |
@@ -589,6 +616,8 @@ its own partial dict (tests do).
 | `show_assister_on_goal` | React Match Summary | `getGoalAssister` reads only the assister on the matching goal. It uses the event ID in saved or combined matches and the goal's own actors in live results. It prefers the saved shirt number and uses the matching player ID as a fallback. Unknown names produce no caption. The Player Performance switch is independent. |
 | `summary_team_filter` | React Match Summary and written summaries | Team buttons filter events, pass rows, live scorers and video playlists by team. Unassigned events and whole-match reels stay in All Teams. Playback uses existing clips in order. The score and pass chain checks use the original match. |
 | `summary_team_chips` | React Match Summary | When team filtering is enabled, yes shows chips in the card header and leaves the scoreboard static. No restores the scoreboard buttons. Both layouts use the same selected team. |
+| `match_team_graph`, `match_player_graph` | React Match Summary | Each controls one Current Match chart. MatchGraphs reads the result already loaded by MatchSummaryScreen. |
+| `history_team_graph`, `history_player_graph` | React Match Summary | Each controls one Track Record chart. Opening this view calls fetchAllMatches. getSummaryGraphs keeps the participants from the open match or batch and their saved histories. PerformanceChart draws the totals or an individual breakdown. |
 | `show_goal_build_up` | React Match Summary | `getGoalBuildUp` reads the original events within each source clip and works backwards from its scorer. It checks team identity, player IDs, shirts and names, stopping on a conflicting assist, a disconnected pass, a recorded change of possession or a stoppage. A finishing shot by the scorer can precede the goal. It displays up to three passes or crosses in chronological order. Only recorded events can establish or interrupt a chain. This switch leaves detection, saved records and the written recap unchanged. |
 | `detect_shots` | `output_events` | Shots are still detected (they drive goals, saves and score-change attribution) but are not returned/stored. |
 | `detect_saves` | `output_events` | Same as shots. |
@@ -605,8 +634,14 @@ its own partial dict (tests do).
 | `team_performance` | React only | Hides the team sheet on Performance. The player sheet follows its own switch. |
 | `performance_search` | React only | Hides the search box and dropdown. Table rows still open a record. |
 | `performance_include_assisters` | React only | Player records count only scorers and foulers. When enabled, `getPerformance` also counts the saved `assister` role once per goal. Team totals and `assister_name` stay unchanged. |
-| `team_performance_chart` | React only | Hides the team comparison and the chart for a selected team. The team table remains available. |
-| `player_performance_chart` | React only | Hides the player comparison and the chart for a selected player. Both charts read the existing table rows in `PerformanceScreen.jsx`. |
+| `team_performance_chart` | React only | Hides all team graphs. Team selection and tables remain available. |
+| `player_performance_chart` | React only | Hides all player graphs. Player selection and tables remain available. |
+| `performance_comparison` | React only | Hides the Comparison tab and multi-select. Initial charts still follow their own switches. With comparison enabled and search off, checkboxes select names. |
+| `performance_line_graph` | React only | Hides the line graph on both sheets. The bar graph still requires its own switch and the sheet's chart switch. |
+| `performance_bar_graph` | React only | Hides the bar graph on both sheets. Turning off both graph types leaves the tables available. |
+| `performance_match_table` | React only | Hides the expandable table for a selected record in Match breakdown. Initial lists and the comparison table are independent. |
+| `performance_summary` | React and FastAPI | Disables overall summaries in both Performance views on both sheets. Match summaries use their own controls. |
+| `save_performance_summary` | React and FastAPI | Skips reading or writing saved Performance paragraphs. Generation remains available when `performance_summary` is on. |
 | `show_teams_initially` | React only | Waits for team selection. With search off, a Show all teams button opens the list. |
 | `show_team_chart_initially` | React only | Hides the comparison above the team list. A selected team follows `team_performance_chart`. |
 | `show_players_initially` | React only | Waits for player selection. With search off, a Show all players button opens the list. |
@@ -2836,6 +2871,19 @@ traced by reading, not observed on a device or a live database.
 
 `refresh_player_samples` in `features.yaml` enables the Refresh player button on single-video and batch team confirmation. `src/components/PlayerSample.jsx` cycles through the existing `sample_images` returned by kit detection, with `sample_image` as fallback. The button appears only when multiple photos exist, preserves the entered team name, and wraps to the first photo. This matches the upstream Another player control; it does not rerun OCR or modify saved event identities. Refresh the screen after changing the switch.
 
+
+### Overall Performance summaries (React)
+
+`src/screens/PerformanceScreen.jsx` offers **Generate Overall Summary** for a selected team or player in Match breakdown and for selected teams or players in Comparison. It skips the initial overview and selections with no saved records. A player's breakdown honours the team filter. Graph visibility, chart type and paging do not change the selection or the set of eligible matches.
+
+`src/services/api.js` calls the routes in `backend/backend/routers/performance.py`.
+
+- `POST /api/performance/summary/read` checks the saved paragraph for the current selection without calling Ollama. A change in match IDs or statistics makes an existing summary outdated.
+- `POST /api/performance/summary/generate` uses local Ollama with `gemma3:4b` to summarise the complete selection. With saving enabled, the first successful generation inserts a row. Regenerating updates the same row.
+
+SQL Server stores nine columns in `performance_summaries`. The primary key is `summary_id`. The selection is identified by `performance_type`, `view_type` and `selected_entities`, including any player team filter. Comparison order does not matter. The `match_ids` and `graph_data` columns capture the included matches and statistics. The remaining fields are `summary_text`, `created_at` and `updated_at`. Guests and signed-in users share the same selections. There is no `user_id`.
+
+Both switches default to yes. Turning off `save_performance_summary` preserves the saved rows and allows temporary generation. Turning off `performance_summary` disables the feature. The existing `match_summaries` table and `save_written_summary` switch remain separate.
 
 ### Offline written summaries (React)
 

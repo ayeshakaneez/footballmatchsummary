@@ -1,22 +1,26 @@
 """FastAPI routes first, followed by the jobs that run after upload."""
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
+from urllib.parse import urlsplit
 import re
+import shutil
 import threading
 from time import perf_counter
 
 import cv2
 import httpx
 import numpy as np
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import DateTime, text
 from sqlalchemy.orm import Session
 
+from analysis_control import AnalysisStopped, check_stopped
 from feature_flags import load_features, separate_reels_enabled
 from highlights import REEL_FILE_NAME, clips_from_events
 from highlights.export import EVENT_REEL_FILES
@@ -216,8 +220,58 @@ def confirm_teams(
         job["status"] = "queued"
         job["stage"] = "Team names confirmed"
         job["progress_percent"] = 14
-    job_queue.submit(_process_job, job_id)
+        job_queue.submit(_process_job, job_id)
     return {"job_id": job_id, "status": "queued"}
+
+
+def check_stop_enabled(request: Request):
+    if not load_features(log=False).get("stop_analysis"):
+        raise HTTPException(403, "Stop Analysis is disabled.")
+    origin = request.headers.get("origin")
+    if origin and urlsplit(origin).hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise HTTPException(403, "Open Footy AI locally to stop analysis.")
+
+
+@router.post("/api/processing/stop/{job_id}")
+def stop_analysis(job_id: str, request: Request):
+    check_stop_enabled(request)
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if not job:
+            raise HTTPException(404, "Processing job not found.")
+        if job.get("batch_id"):
+            raise HTTPException(409, "Stop the entire batch from Match chunks.")
+        if job["status"] in ("completed", "failed"):
+            raise HTTPException(409, "This analysis has already finished.")
+        if job["status"] == "stopping" and not job.get("error"):
+            raise HTTPException(409, "This analysis is already stopping.")
+        job.update(status="stopping", stage="Stopping analysis", error=None)
+
+    # Release the lock so the worker can finish its current step and close files.
+    job_queue.stop({job_id})
+    try:
+        cleanup.delete_upload(job.get("video_path"), UPLOAD_DIR)
+        remove_job_media(job_id)
+    except OSError as error:
+        with _jobs_lock:
+            job["error"] = "Analysis stopped. Close any playing clips and retry clean-up."
+        raise HTTPException(500, job["error"]) from error
+    with _jobs_lock:
+        _jobs.pop(job_id, None)
+    return {"status": "stopped"}
+
+
+def remove_job_media(job_id):
+    # Only generated names under this upload's ID. Never follow a folder link.
+    if not _SAFE_JOB_ID.fullmatch(job_id):
+        raise ValueError("Invalid video ID.")
+    for root in (CLIP_DIR, PLAYER_IMAGE_DIR, OCR_DIR):
+        folder = root / job_id
+        if folder.is_dir() and folder.resolve() == root.resolve() / job_id:
+            shutil.rmtree(folder)
+    for photo in TEAM_SAMPLE_DIR.glob(f"{job_id}-team-*.jpg"):
+        photo.unlink(missing_ok=True)
+    (OUTPUT_DIR / f"{job_id}.mp4").unlink(missing_ok=True)
 
 
 @router.get("/api/processing/clips/{job_id}/{file_name}")
@@ -538,6 +592,8 @@ def _get_tracker():
 
 def _set_job(job_id: str, **changes) -> None:
     with _jobs_lock:
+        if job_id not in _jobs or _jobs[job_id]["status"] == "stopping":
+            return
         _jobs[job_id].update(changes)
         snapshot = dict(_jobs[job_id])
     if snapshot.get('batch_id'):
@@ -608,7 +664,7 @@ def _rgb_hex(rgb: list[int] | tuple[int, int, int]) -> str:
 
 def _detect_team_candidates(job_id: str) -> None:
     job = _job_snapshot(job_id)
-    if job is None:
+    if job is None or job["status"] == "stopping":
         return
     started = perf_counter()
     try:
@@ -644,6 +700,7 @@ def _detect_team_candidates(job_id: str) -> None:
 
             frames = []
             for position in positions:
+                check_stopped()
                 capture.set(cv2.CAP_PROP_POS_FRAMES, int(position))
                 ok, frame = capture.read()
                 if ok:
@@ -661,6 +718,7 @@ def _detect_team_candidates(job_id: str) -> None:
         min_crop_height = max(28, int(frame_height * 0.06))
         samples: list[TeamSample] = []
         for frame, boxes in zip(frames, detections):
+            check_stopped()
             for bbox in boxes:
                 crop = safe_player_crop(
                     frame, bbox, min_height=min_crop_height, min_width=12
@@ -717,6 +775,8 @@ def _detect_team_candidates(job_id: str) -> None:
             detected_team_colors=centers_rgb,
             team_sampling_seconds=round(perf_counter() - started, 3),
         )
+    except AnalysisStopped:
+        return
     except Exception as exc:
         _set_job(
             job_id,
@@ -770,10 +830,18 @@ def _persist_match(
     events: list[dict],
     fps: float,
     final_score: dict[int, int] | None = None,
+    db: Session | None = None,
 ) -> int:
     from main import describe_event
 
-    with SessionLocal() as db:
+    # With a shared session, the caller commits once the entire upload is ready.
+    # Direct calls still open and commit their own transaction.
+    if db is None:
+        transaction = SessionLocal.begin()
+    else:
+        transaction = nullcontext(db)
+
+    with transaction as db:
         user_id = job.get("user_id")
         if user_id is not None:
             user_id = db.execute(text("SELECT user_id FROM users WHERE user_id = :id"),
@@ -806,6 +874,7 @@ def _persist_match(
 
         # Save each detected event and its participants in the same transaction.
         for detected in events:
+            check_stopped()
             event_type = str(detected.get("event", "event")).lower()
             scorer = detected.get("scorer") or {}
             # Every participant of the event: passer and receiver, shooter and
@@ -927,8 +996,39 @@ def _persist_match(
             db.execute(text("UPDATE plays SET score = :score WHERE play_id = :id"),
                        {"score": score, "id": play_ids[name]})
 
-        db.commit()
         return match_id
+
+
+def _finish_job(job, result, fps, scores):
+    job_id = job["job_id"]
+    check_stopped()
+    finished = dict(status="completed", stage="Analysis complete", progress_percent=100, result=result)
+
+    if job.get("save_with_batch"):
+        # Show this clip now. The batch saves all its clips together after assembly.
+        _set_job(job_id, fps=fps, scores=scores, **finished)
+        return
+
+    started = perf_counter()
+    with SessionLocal() as db:
+        match_id = _persist_match(job, result["events"], fps, scores, db=db)
+        result["match_id"] = match_id
+        result["db_response"] = {"success": True, "matchId": match_id}
+
+        # Only one can win: a stop rolls the transaction back, or completion
+        # commits and makes this match ineligible for cancellation.
+        with _jobs_lock:
+            current = _jobs.get(job_id)
+            if not current or current["status"] == "stopping":
+                return
+            check_stopped()
+            db.commit()
+            result["pipeline_metrics"]["phases_seconds"]["persistence"] = round(perf_counter() - started, 3)
+            current.update(finished)
+            snapshot = dict(current)
+    if job.get("batch_id"):
+        from .batches import update_from_job
+        update_from_job(snapshot)
 
 
 def _team_codes(name: str) -> str:
@@ -971,7 +1071,7 @@ def _db_squad(name: str) -> list[dict]:
 
 def _process_job(job_id: str) -> None:
     job = _job_snapshot(job_id)
-    if job is None:
+    if job is None or job["status"] == "stopping":
         return
     try:
         _set_job(job_id, status="processing", stage="Detecting match events", progress_percent=15)
@@ -986,8 +1086,10 @@ def _process_job(job_id: str) -> None:
         tracking_path = PROJECT_ROOT / "models" / "best.pt"
         ball_path = Path(DEFAULT_BALL_MODEL)
         ocr_engine = model_cache.paddle_ocr()
+        check_stopped()
 
         def report_progress(frame_index: int, total_frames: int) -> None:
+            check_stopped()
             # The frame loop used to run start to finish with no progress channel
             # at all, so the bar sat at 15% for the whole job.
             if total_frames > 0:
@@ -1051,16 +1153,15 @@ def _process_job(job_id: str) -> None:
             write_annotated_video=False,
             no_display=True,
         )
+        check_stopped()
         pipeline_result = process_video(arguments, progress_cb=report_progress)
+        check_stopped()
         events = pipeline_result["events"]
         score_by_team_id = pipeline_result["score_by_team_id"]
-        _set_job(job_id, stage="Saving match summary", progress_percent=PROGRESS_PERSIST)
-        persistence_started = perf_counter()
-        match_id = _persist_match(job, events, fps, score_by_team_id)
+        _set_job(job_id, stage="Preparing match summary", progress_percent=PROGRESS_PERSIST)
         pipeline_metrics = pipeline_result.setdefault("metrics", {})
         phases = pipeline_metrics.setdefault("phases_seconds", {})
         phases["team_sampling"] = float(job.get("team_sampling_seconds", 0.0))
-        phases["persistence"] = round(perf_counter() - persistence_started, 3)
 
         # Keyed by team id, not by the typed name. Matching on the name string
         # meant any event without a confident team silently left the sheet 0-0.
@@ -1105,8 +1206,6 @@ def _process_job(job_id: str) -> None:
                 team = _clean_team_name(event.get("team_name")) or "unknown team"
                 shots_on_target[team] = shots_on_target.get(team, 0) + 1
         result = {
-            "db_response": {"success": True, "matchId": match_id},
-            "match_id": match_id,
             "events": events,
             "event_counts": event_counts,
             "shots_on_target": shots_on_target,
@@ -1125,13 +1224,9 @@ def _process_job(job_id: str) -> None:
         }
         if fixture:
             result["lineup"] = {key: fixture[key] for key in ("id", "label", "source")}
-        _set_job(
-            job_id,
-            status="completed",
-            stage="Analysis complete",
-            progress_percent=100,
-            result=result,
-        )
+        _finish_job(job, result, fps, score_by_team_id)
+    except AnalysisStopped:
+        return
     except Exception as exc:
         _set_job(
             job_id,
