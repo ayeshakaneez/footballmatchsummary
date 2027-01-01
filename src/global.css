@@ -61,3 +61,21 @@ button {
   .summary-team-chips { gap: 6px; }
   .summary-team-chips button { padding: 8px 10px; font-size: 13px; }
 }
+
+/* Highlight videos with sound disabled */
+.silent-highlight { position: relative; width: 100%; height: auto; aspect-ratio: 16/9; background: #000; }
+.silent-highlight video { display: block; width: 100%; height: 100%; object-fit: contain; cursor: pointer; }
+.silent-highlight:fullscreen { display: grid; place-items: center; height: 100%; }
+.silent-highlight:fullscreen video { position: absolute; inset: 0; max-height: none; margin: 0; border-radius: 0; }
+.silent-controls {
+  position: absolute; bottom: 0; left: 0; right: 0;
+  display: flex; align-items: center; gap: 8px; padding: 18px 6px 4px;
+  color: white; background: linear-gradient(transparent, rgba(0,0,0,.88));
+  font: 13px system-ui, sans-serif; font-variant-numeric: tabular-nums;
+}
+.silent-highlight .silent-controls button {
+  display: grid; place-items: center; width: 40px; height: 40px; min-height: 0;
+  background: transparent; color: white; margin: 0; padding: 0; flex: none;
+}
+.silent-controls svg { width: 23px; height: 23px; fill: currentColor; }
+.silent-controls input[type="range"] { flex: 1; min-width: 0; height: 24px; accent-color: white; cursor: pointer; }

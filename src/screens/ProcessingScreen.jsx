@@ -1,3 +1,4 @@
+import HighlightVideo from '../components/HighlightVideo';
 import { FouledPlayer } from '../components/MatchEvents';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
@@ -505,7 +506,7 @@ function BatchAnalysis() {
     if (details) label = `${details.label} · ${details.player} · ${details.team}`;
 
     let highlight = <p>This event has no video highlight.</p>;
-    if (video) highlight = <video controls preload="none" src={resolveVideoUrl(video)} />;
+    if (video) highlight = <HighlightVideo controls preload="none" src={resolveVideoUrl(video)} />;
 
     return <details key={index} className="batch-event">
       <summary>

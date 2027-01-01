@@ -4,7 +4,7 @@ import { fetchAllMatches } from '../services/api';
 import { getSummaryGraphs } from '../services/performance';
 import PerformanceChart from './PerformanceChart';
 
-export default function MatchGraphs({ match, teamNames, team = '' }) {
+export default function MatchGraphs({ match, teamNames, team = '', eventFilter = '' }) {
   // 1. Each pair of switches controls one view on Match Summary.
   const flags = useOutletContext();
   const hasCurrent = flags.match_team_graph || flags.match_player_graph;
@@ -45,10 +45,15 @@ export default function MatchGraphs({ match, teamNames, team = '' }) {
     description = 'Totals across all saved matches. Choose a name to see each match separately.';
   }
 
+  if (eventFilter) {
+    const label = eventFilter === 'goal' ? 'Goals' : 'Fouls';
+    description = label + (showHistory ? ' across saved matches.' : ' in this match only.');
+  }
+
   // 3. Both graphs use the same saved events and the same team filter.
   const ready = !showHistory || history !== null;
   let records;
-  if (ready) records = getSummaryGraphs(match, teamNames, team, flags, matches);
+  if (ready) records = getSummaryGraphs(match, teamNames, team, flags, matches, eventFilter);
 
   return (
     <section className="match-graphs" aria-label="Match performance">
@@ -69,9 +74,9 @@ export default function MatchGraphs({ match, teamNames, team = '' }) {
         <p role="alert">Could not load saved matches. <button onClick={() => setError(false)}>Try again</button></p>
       )}
       {ready && (
-        <div className="match-graph-grid" key={view + team}>
-          {showTeams && <GraphCard type="Team" rows={records.teams} history={showHistory} />}
-          {showPlayers && <GraphCard type="Player" rows={records.players} history={showHistory} />}
+        <div className="match-graph-grid" key={view + team + ':' + eventFilter}>
+          {showTeams && <GraphCard type="Team" eventFilter={eventFilter} rows={records.teams} history={showHistory} />}
+          {showPlayers && <GraphCard type="Player" eventFilter={eventFilter} rows={records.players} history={showHistory} />}
         </div>
       )}
     </section>
@@ -79,7 +84,7 @@ export default function MatchGraphs({ match, teamNames, team = '' }) {
 }
 
 // The same card works for teams and players. A blank choice compares the totals.
-function GraphCard({ type, rows, history }) {
+function GraphCard({ type, rows, history, eventFilter }) {
   const flags = useOutletContext();
   const [choice, setChoice] = useState('');
   const selected = rows.find(row => String(row.key) === choice);
@@ -105,7 +110,7 @@ function GraphCard({ type, rows, history }) {
       {data.length === 0 ? (
         <p>No {type.toLowerCase()} records found.</p>
       ) : (
-        <PerformanceChart key={choice} heading={type + ' performance'} data={data} compare={compare}
+        <PerformanceChart key={choice} eventFilter={eventFilter} heading={type + ' performance'} data={data} compare={compare}
           lineGraph={flags.performance_line_graph} barGraph={flags.performance_bar_graph} />
       )}
     </div>

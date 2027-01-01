@@ -135,7 +135,7 @@ function liveGraphEvent(event) {
 }
 
 // Current Match uses one result. Track Record uses the full history, once per card.
-export function getSummaryGraphs(match, teamNames, team, flags, history = null) {
+export function getSummaryGraphs(match, teamNames, team, flags, history = null, eventFilter = '') {
   const matchId = match.matchId ?? match.match?.matchId ?? match.match_id;
   let current = { ...match, matchId };
   if (!match.teams?.length) {
@@ -160,15 +160,22 @@ export function getSummaryGraphs(match, teamNames, team, flags, history = null) 
       if (totals) players.push({ ...totals, name: player.name, key: player.key });
     }
   }
-  if (!history) return { teams, players };
-
-  // Only show participants from the opened match, keeping their other saved results.
-  function playedHere(record) {
-    if (match.batchId) return record.matches.some(row => row.batchId === match.batchId);
-    if (matchId == null) return false;
-    return record.matches.some(row => !row.batchId && row.matchId === matchId);
+  // Track Record keeps earlier matches, but only for players in this match.
+  function isOpenedMatch(row) {
+    if (!history) return true;
+    if (match.batchId) return row.batchId === match.batchId;
+    return matchId != null && !row.batchId && row.matchId === matchId;
   }
-  return { teams: teams.filter(playedHere), players: players.filter(playedHere) };
+
+  if (history) teams = teams.filter(record => record.matches.some(isOpenedMatch));
+  players = players.filter(player => {
+    const here = player.matches.find(isOpenedMatch);
+    if (!here) return false;
+    if (eventFilter === 'goal') return here.goals > 0;
+    if (eventFilter === 'foul') return here.fouls > 0;
+    return true;
+  });
+  return { teams, players };
 }
 
 // An older upload may contain only the team name, so check both ID and name.

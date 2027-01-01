@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse
 from sqlalchemy import text
 
+import possession
 from . import processing
 from .. import match_lineups, written_summary
 from ..schemas import TeamConfirmationRequest
@@ -283,6 +284,7 @@ def _save_batch_matches(state):
                 # JSON stores team numbers as strings after a restart.
                 scores = {int(team): score for team, score in job['scores'].items()}
                 match_id = processing._persist_match(job, result['events'], job['fps'], scores, db=db)
+                processing.save_possession(db, match_id, result)
             saved.append((result, match_id))
         db.commit()
 
@@ -392,6 +394,7 @@ def _create_chunk_job(state, chunk):
         job['batch_id'] = state['batch_id']
         job['save_with_batch'] = state.get('save_together', False)
         job['fixture_id'] = state.get('fixture_id')
+        job['stadium'] = state.get('stadium')
         job['status'] = 'queued'
         chunk['job'] = dict(job)
     chunk['job_id'] = job_id
@@ -402,6 +405,7 @@ async def submit_batch(
     videos: list[UploadFile] = File(...),
     user_id: int | None = Form(None),
     fixture_id: str | None = Depends(match_lineups.upload_selection),
+    stadium: str = Form("", max_length=200),
 ):
     # UploadScreen.jsx sends one "videos" form entry for each file.
     flags = load_features()
@@ -428,6 +432,7 @@ async def submit_batch(
         'reel_url': None,
         'error': None,
         'fixture_id': fixture_id,
+        'stadium': processing.upload_stadium(stadium) if stadium else None,
         'shared_team_reference': True,
         'save_together': flags.get('stop_analysis', False),
     }
@@ -577,6 +582,7 @@ def _discard_batch(state):
             history.clear_card_favorites(db, 'batch:' + batch_id)
             db.commit()
 
+        processing.remove_auto_gallery(batch_id)
         for job_id in job_ids:
             processing.remove_job_media(job_id)
         shutil.rmtree(folder)
@@ -676,7 +682,7 @@ def _history_item(state):
         'batchId': state['batch_id'],
         'matchDate': created,
         'userId': state.get('user_id'),
-        'location': 'Uploaded videos',
+        'location': state.get('stadium') or 'Uploaded videos',
         'status': state['status'],
     }
 
@@ -828,6 +834,7 @@ def combined_match(batch_id: str):
     return {
         'batchId': batch_id,
         'match': metadata,
+        'possession': possession.combine([match.get('possession') for match in matches]),
         'reelUrl': reel_url,
         'separateGoalFoulReels': separate,
         'teams': list(teams.values()),

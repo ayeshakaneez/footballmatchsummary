@@ -1,6 +1,6 @@
 import { useOutletContext } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
-import { countPassesByTeam, getPassDetails, getTeamNames, isEventVisible } from '../services/eventVisibility';
+import { isConfirmedTeam, countPassesByTeam, getPassDetails, getTeamNames, isEventVisible } from '../services/eventVisibility';
 
 // The same pair appears in the passes list and under a goal.
 export function PassPair({ event, match }) {
@@ -32,6 +32,7 @@ export default function PassDetails({ match, teamNames = getTeamNames(match), te
   // Keep both teams when calculating totals so a side with zero passes still appears.
   const events = (match.events || []).filter(isEventVisible);
   let totals = countPassesByTeam(events, teamNames, flags.show_pass_details);
+  if (!flags.show_unconfirmed_teams) totals = totals.filter(row => isConfirmedTeam(row.team));
   if (team) totals = totals.filter(row => row.team === team);
 
   let rowStyle = styles.passTeam;

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { AppColors, FontFamily } from '../theme';
-import { cancelTransfer, getUploadState, uploadVideo, watchUpload } from '../services/api';
+import { cancelTransfer, fetchStadiums, getUploadState, uploadVideo, watchUpload } from '../services/api';
 
 // 1. Logic
 // Edit here for the upload form. The server also checks its own limits.
@@ -14,6 +14,17 @@ const fileRules = `Choose up to ${MAX_VIDEOS} MP4, MOV, AVI or MKV videos, each 
 function UploadScreen() {
   const navigate = useNavigate();
   const location = useLocation();
+  const flags = useOutletContext();
+  const [stadiums, setStadiums] = useState([]);
+  const [selectedStadium, setSelectedStadium] = useState('');
+  const [typedStadium, setTypedStadium] = useState('');
+  const [stadiumError, setStadiumError] = useState('');
+
+  useEffect(() => {
+    if (!flags.stadium_dropdown) return;
+    fetchStadiums().then(setStadiums).catch(() => setStadiumError('Could not load stadiums.'));
+  }, [flags.stadium_dropdown]);
+
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [validationError, setValidationError] = useState('');
   const [upload, setUpload] = useState(getUploadState);
@@ -90,12 +101,20 @@ function UploadScreen() {
     const user = JSON.parse(localStorage.getItem('user') || 'null');
     if (user?.userId) form.append('user_id', user.userId);
 
+    // Send one stadium for all selected videos.
+    let stadium = '';
+    if (flags.stadium_dropdown) stadium = selectedStadium;
+    if (flags.stadium_input && typedStadium.trim()) stadium = typedStadium.trim();
+    if (stadium) form.append('stadium', stadium);
+
     uploadVideo(form, setSubmittedHere);
   }
 
   function cancelUpload() {
     cancelTransfer();
     setSelectedFiles([]);
+    setSelectedStadium('');
+    setTypedStadium('');
     setValidationError('');
   }
 
@@ -185,6 +204,30 @@ function UploadScreen() {
                   <p>Choose the first clip for team kit confirmation. Highlights follow the match clock when available, then upload order.</p>
                   <ol>{selectedFiles.map(renderFile)}</ol>
                 </div>}
+                {flags.stadium_dropdown && (
+                  <label style={styles.stadiumLabel}>
+                    Select stadium (optional)
+                    <select style={styles.stadiumField} value={selectedStadium}
+                      onChange={event => {
+                        setSelectedStadium(event.target.value);
+                        setTypedStadium('');
+                      }}>
+                      <option value="">Choose a stadium</option>
+                      {stadiums.map(name => <option key={name} value={name}>{name}</option>)}
+                    </select>
+                    {stadiumError && <span role="alert">{stadiumError}</span>}
+                  </label>
+                )}
+                {flags.stadium_input && (
+                  <label style={styles.stadiumLabel}>
+                    {flags.stadium_dropdown ? 'Or type a stadium' : 'Stadium (optional)'}
+                    <input style={styles.stadiumField} value={typedStadium} maxLength={200}
+                      placeholder="Enter stadium name" onChange={event => {
+                        setTypedStadium(event.target.value);
+                        setSelectedStadium('');
+                      }} />
+                  </label>
+                )}
                 <button style={styles.uploadButton} onClick={startUpload}>Start Upload</button>
               </div>
             )}
@@ -284,6 +327,14 @@ function UploadScreen() {
 // 3. Styles
 // #region Styles
 const styles = {
+  stadiumLabel: {
+    display: 'grid', gap: 6, textAlign: 'left', maxWidth: 480, margin: '16px auto',
+    fontWeight: 600, fontSize: 15, color: AppColors.textPrimary,
+  },
+  stadiumField: {
+    width: '100%', minWidth: 0, padding: 12, fontFamily: FontFamily, fontSize: 16,
+    backgroundColor: 'white', border: '1px solid #b9d6c1', borderRadius: 12,
+  },
   fileRow: { margin: '8px 0' },
   headerSpacer: { width: '40px' },
   fileInput: { display: 'none' },

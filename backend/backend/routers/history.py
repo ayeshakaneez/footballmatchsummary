@@ -62,6 +62,7 @@ def delete_results(db, match_id, batch_id=None, expected_job=None):
            )""",
         "DELETE FROM events WHERE match_id = :match_id",
         "DELETE FROM plays WHERE match_id = :match_id",
+        "DELETE FROM match_possession WHERE match_id = :match_id",
         "DELETE FROM matches WHERE match_id = :match_id",
     ]
 
@@ -89,6 +90,7 @@ def delete_match(match_id: int, db: Session = Depends(get_db)):
             job_id = delete_results(db, match_id)
             clear_card_favorites(db, "match:" + str(match_id))
         forget_jobs([job_id])
+        processing.remove_auto_gallery(job_id)
 
 
 @router.delete("/api/batches/{batch_id}", status_code=204)
@@ -133,6 +135,7 @@ def delete_batch(batch_id: str, db: Session = Depends(get_db)):
         # 3. Clear memory only after SQL commits. Keep the videos on disk.
         batches.STATES.pop(batch_id, None)
         forget_jobs(job_ids)
+        processing.remove_auto_gallery(batch_id)
         try:
             # An empty marker keeps older duplicate cards hidden.
             marker.write_bytes(b"")

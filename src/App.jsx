@@ -56,12 +56,9 @@ export default function App() {
           <Route element={<AppLayout hideNavigation />}>
             <Route path="/processing" element={<ProcessingScreen />} />
             <Route path="/batches/:batchId" element={<BatchAnalysis />} />
-            {/* <Route path="/highlights" element={<MatchHighlightsList />} /> */}
+            <Route path="/highlight-detail" element={<ExpandedHighlightView />} />
+            <Route path="/expanded" element={<ExpandedHighlightView />} />
           </Route>
-
-          {/* Both detail URLs open the same highlight screen. */}
-          <Route path="/highlight-detail" element={<ExpandedHighlightView />} />
-          <Route path="/expanded" element={<ExpandedHighlightView />} />
         </Routes>
       </div>
     </BrowserRouter>

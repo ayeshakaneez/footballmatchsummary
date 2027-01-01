@@ -1,3 +1,4 @@
+import HighlightVideo from './HighlightVideo';
 import { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { resolveVideoUrl } from '../services/api';
@@ -40,7 +41,7 @@ export default function MatchEvents({ match }) {
     let videoPlayer = <p>Video unavailable for this event.</p>;
     if (video && !failedVideos.includes(event)) {
       videoPlayer = (
-        <video controls playsInline preload="metadata" aria-label={details.label + ' highlight'}
+        <HighlightVideo controls playsInline preload="metadata" aria-label={details.label + ' highlight'}
           src={video} onError={() => setFailedVideos(current => [...current, event])} />
       );
     }

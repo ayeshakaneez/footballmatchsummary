@@ -13,7 +13,7 @@ function teamCode(name) {
 }
 
 // Recharts puts the row under the mouse or keyboard cursor in payload[0].payload.
-function GraphHint({ active, payload }) {
+function GraphHint({ active, payload, showGoals, showFouls }) {
   const row = payload?.[0]?.payload;
   if (!active || !row) return null;
 
@@ -22,13 +22,17 @@ function GraphHint({ active, payload }) {
       {row.name || row.title}
       {row.team && <small>{row.team}</small>}
       {row.date && <small>{new Date(row.date).toLocaleDateString()}</small>}
-      <small>{row.goals} {row.goals === 1 ? 'goal' : 'goals'} · {row.fouls} {row.fouls === 1 ? 'foul' : 'fouls'}</small>
+      <small>
+        {showGoals && <>{row.goals} {row.goals === 1 ? 'goal' : 'goals'}</>}
+        {showGoals && showFouls && ' · '}
+        {showFouls && <>{row.fouls} {row.fouls === 1 ? 'foul' : 'fouls'}</>}
+      </small>
     </div>
   );
 }
 
 export default function PerformanceChart({
-  data = [], compare, heading, overview = false, lineGraph = true, barGraph = true,
+  data = [], compare, heading, eventFilter = '', overview = false, lineGraph = true, barGraph = true,
 }) {
   // 1. Choose the graph and the records to plot.
   const [mode, setMode] = useState(compare ? 'bar' : 'line');
@@ -50,7 +54,15 @@ export default function PerformanceChart({
 
   // Use the same scale for goals and fouls. Limit the grid to five steps.
   let highest = 1;
-  for (const row of rows) highest = Math.max(highest, row.goals, row.fouls);
+  const showGoals = eventFilter !== 'foul';
+  const showFouls = eventFilter !== 'goal';
+  let chartLabel = 'Goals and fouls chart';
+  if (!showGoals) chartLabel = 'Fouls chart';
+  if (!showFouls) chartLabel = 'Goals chart';
+  for (const row of rows) {
+    if (showGoals) highest = Math.max(highest, row.goals);
+    if (showFouls) highest = Math.max(highest, row.fouls);
+  }
   const step = Math.ceil(highest / 5);
   const maximum = Math.ceil(highest / step) * step;
   const ticks = [];
@@ -76,7 +88,7 @@ export default function PerformanceChart({
   }
 
   // When both lines follow the same path, leave a green edge around the orange line.
-  const linesOverlap = chartData.every(row => row.goals === row.fouls);
+  const linesOverlap = !eventFilter && chartData.every(row => row.goals === row.fouls);
   const goalWidth = linesOverlap ? 7 : 3;
   const singleRow = chartData.length === 1 ? chartData[0] : null;
 
@@ -86,7 +98,7 @@ export default function PerformanceChart({
 
   // 3. Each dataKey tells Recharts which value to read from a row.
   return (
-    <section className="performance-chart" data-graph={graph} aria-label="Goals and fouls chart">
+    <section className="performance-chart" data-graph={graph} aria-label={chartLabel}>
       <style>{chartCss}</style>
       <h2>{heading || title}</h2>
       <div className="perf-switch graph-switch" role="group" aria-label="Graph type">
@@ -103,7 +115,10 @@ export default function PerformanceChart({
           </button>
         )}
       </div>
-      <div className="graph-legend"><span>Goals</span><span>Fouls</span></div>
+      <div className="graph-legend">
+        {showGoals && <span>Goals</span>}
+        {showFouls && <span className="foul-label">Fouls</span>}
+      </div>
       <div className="graph-scroll">
         <div className="graph-plot" style={{ minWidth: 35 + chartData.length * columnWidth }}>
           <ResponsiveContainer width="100%" height="100%">
@@ -115,30 +130,30 @@ export default function PerformanceChart({
                 height={31} tickMargin={8} stroke="#26382b" />
               <YAxis domain={[0, maximum]} ticks={ticks} interval={0} tickLine={false}
                 width={28} tickMargin={9} stroke="#26382b" />
-              <Tooltip content={<GraphHint />} cursor={false} isAnimationActive={false} />
+              <Tooltip content={<GraphHint showGoals={showGoals} showFouls={showFouls} />} cursor={false} isAnimationActive={false} />
 
               {graph === 'line' ? (
                 <>
                   {/* A single result has no second point to join. Show its values as dashed guides. */}
                   {singleRow && (
                     <>
-                      <ReferenceLine y={singleRow.goals} stroke="var(--goal)" strokeWidth={goalWidth} strokeDasharray="7 5" />
-                      <ReferenceLine y={singleRow.fouls} stroke="var(--foul)" strokeWidth={3} strokeDasharray="7 5" />
+                      {showGoals && <ReferenceLine y={singleRow.goals} stroke="var(--goal)" strokeWidth={goalWidth} strokeDasharray="7 5" />}
+                      {showFouls && <ReferenceLine y={singleRow.fouls} stroke="var(--foul)" strokeWidth={3} strokeDasharray="7 5" />}
                     </>
                   )}
-                  <Line dataKey="goals" name="Goals" stroke="var(--goal)" strokeWidth={goalWidth} activeDot={false}
-                    dot={{ r: 7, fill: 'var(--goal)', strokeWidth: 0 }} isAnimationActive={false} />
-                  <Line dataKey="fouls" name="Fouls" stroke="var(--foul)" strokeWidth={3} activeDot={false}
-                    dot={{ r: 5, fill: 'var(--foul)', strokeWidth: 0 }} isAnimationActive={false} />
+                  {showGoals && <Line dataKey="goals" name="Goals" stroke="var(--goal)" strokeWidth={goalWidth} activeDot={false}
+                    dot={{ r: 7, fill: 'var(--goal)', strokeWidth: 0 }} isAnimationActive={false} />}
+                  {showFouls && <Line dataKey="fouls" name="Fouls" stroke="var(--foul)" strokeWidth={3} activeDot={false}
+                    dot={{ r: 5, fill: 'var(--foul)', strokeWidth: 0 }} isAnimationActive={false} />}
                 </>
               ) : (
                 <>
-                  <Bar dataKey="goals" name="Goals" fill="var(--goal)" shape={barShape} isAnimationActive={false}>
+                  {showGoals && <Bar dataKey="goals" name="Goals" fill="var(--goal)" shape={barShape} isAnimationActive={false}>
                     <LabelList dataKey="goals" position="top" fill="#081a0e" />
-                  </Bar>
-                  <Bar dataKey="fouls" name="Fouls" fill="var(--foul)" shape={barShape} isAnimationActive={false}>
+                  </Bar>}
+                  {showFouls && <Bar dataKey="fouls" name="Fouls" fill="var(--foul)" shape={barShape} isAnimationActive={false}>
                     <LabelList dataKey="fouls" position="top" fill="#081a0e" />
-                  </Bar>
+                  </Bar>}
                 </>
               )}
             </Graph>
@@ -164,7 +179,7 @@ const chartCss = `
 .graph-legend, .graph-legend span { display: flex; align-items: center; justify-content: center; }
 .graph-legend { gap: 24px; margin-top: 12px; font-weight: 600; font-size: 14px; }
 .graph-legend span::before { content: ''; background: var(--goal); border-radius: 50%; width: 13px; height: 13px; margin-right: 6px; }
-.graph-legend span + span::before { background: var(--foul); }
+.graph-legend .foul-label::before { background: var(--foul); }
 .graph-scroll { width: 100%; overflow-x: auto; scrollbar-width: thin; }
 .graph-plot { height: clamp(205px, 32vw + 69px, 304px); overflow: hidden; }
 .graph-plot .recharts-text { fill: #081a0e; font-size: 14px; font-weight: 600; }

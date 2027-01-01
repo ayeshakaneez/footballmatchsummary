@@ -1,6 +1,6 @@
 // Shared display rules for History, Home and Summary. A saved event uses eventType.
 // A live upload or an older saved event can have a different field name.
-function eventType(event) {
+export function eventType(event) {
   return event.eventType || event.Event_type || event.event || event.type || '';
 }
 
@@ -220,7 +220,7 @@ export function getGoalBuildUp(goal, match) {
 }
 
 // Use the team of the player who committed the foul.
-function eventTeam(event) {
+export function eventTeam(event) {
   const savedTeam = event.teamName || event.team_name || event.detected_team_name;
   if (savedTeam) return savedTeam.trim();
 
@@ -253,10 +253,47 @@ export function getTeamNames(match, liveResult = match, navigationState) {
   return [getTeamName(0), getTeamName(1)];
 }
 
-export function eventsForTeam(events, team) {
+// The event dropdown works with or without a team selection.
+export function eventsForTeam(events, team, eventFilter = '') {
+  if (eventFilter) {
+    events = events.filter(event => eventType(event).trim().toLowerCase() === eventFilter);
+  }
   if (!team) return events; // All Teams also includes unassigned events.
   const name = team.trim().toLowerCase();
   return events.filter(event => eventTeam(event).toLowerCase() === name);
+}
+
+// Keep unknown players when their team is known.
+export function isConfirmedTeam(name) {
+  const team = (name || '').trim().toLowerCase().replaceAll('_', ' ');
+  return !['', 'unknown', 'unknown team', 'team unconfirmed', 'unconfirmed'].includes(team);
+}
+
+// Count shots once. The same action can also have a separate goal event.
+export function countShotsByTeam(events, teamNames) {
+  const totals = teamNames.map(team => ({ team, count: 0 }));
+  const goals = events.filter(event => eventType(event).toLowerCase() === 'goal');
+  let unknown = 0;
+
+  for (const shot of events) {
+    const type = eventType(shot).trim().toLowerCase();
+    if (type !== 'shot' && type !== 'shot_on_target') continue;
+
+    let name = eventTeam(shot).toLowerCase();
+    // Only borrow a goal's team at the same moment in the same upload.
+    if ((!name || name === 'unknown_team') && eventTime(shot) != null) {
+      const goal = goals.find(item => item.sourceMatchId === shot.sourceMatchId
+        && eventTime(item) === eventTime(shot));
+      if (goal) name = eventTeam(goal).toLowerCase();
+    }
+
+    const row = totals.find(item => item.team.trim().toLowerCase() === name);
+    if (row) row.count++;
+    else unknown++;
+  }
+
+  if (unknown) totals.push({ team: 'Team unconfirmed', count: unknown });
+  return totals;
 }
 
 // Count one event per pass. The passer and receiver belong to the same event.

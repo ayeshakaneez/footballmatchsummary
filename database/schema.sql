@@ -60,6 +60,11 @@ CREATE TABLE matches (
 
 GO
 
+CREATE TABLE match_possession (
+    match_id INTEGER NOT NULL PRIMARY KEY REFERENCES matches(match_id) ON DELETE CASCADE,
+    stats_json NVARCHAR(MAX) NOT NULL
+);
+
 CREATE TABLE match_summaries (
 	summary_id INTEGER NOT NULL IDENTITY PRIMARY KEY,
 	match_id INTEGER NULL REFERENCES matches (match_id) ON DELETE CASCADE,

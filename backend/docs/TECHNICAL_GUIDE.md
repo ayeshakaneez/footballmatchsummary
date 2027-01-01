@@ -1,5 +1,23 @@
 # Footy AI - Technical Guide
 
+## Automatic OSNet references
+
+The [torchreid model zoo](https://kaiyangzhou.github.io/deep-person-reid/MODEL_ZOO)
+provides the [MSMT17 OSNet x1.0 weights](https://drive.google.com/file/d/112EMUfBPYeYg70w-syK6V6Mx8-Qb9Q1M/view).
+Keep the downloaded file local at `models/reid/osnet_x1_0_msmt17.pt`.
+Its SHA-256 is `b7d73dc67c016fd044e4027ff856019496392a7aca8fa0ed56d862a1632c1cf2`.
+
+`auto_player_gallery` enables `identity/auto_gallery.py` for new FastAPI jobs.
+The observer copies full-body crops corresponding to good shirt images. After
+event detection, separate OCR work is capped at 24 extra calls per clip.
+Repeated number reads, a unique roster entry and compatible OSNet embeddings
+are required. The collector keeps up to three images per player in
+`data/player_gallery/_automatic/<batch-or-job-uuid>/<team>/<number>/`.
+A later clip checks its references against earlier images from that batch.
+Manual photos keep their existing location. Automatic references never change
+event attribution, replay handling, scores or SQL schema. Stop and permanent
+history deletion clean up the corresponding private gallery.
+
 ## React upload and resume
 
 [UploadScreen.jsx](../../src/screens/UploadScreen.jsx) creates the complete form in `startUpload`. One file uses `video` and several files use repeated `videos` fields in the chosen order. Add any new upload fields here and declare them in the corresponding FastAPI routes.
@@ -2902,3 +2920,14 @@ The synchronous route calls the loopback Ollama chat API on port 11434 using `ge
 ### Team confirmation photos
 
 Upload calibration calls kit_color_bgr with for_confirmation=True to retain bright and neutral shirt panels. rank_team_samples scores crops by presentation quality and distance to the median kit appearance, preferring frames where players from both clusters appear. Match-time track assignment uses its existing color estimator.
+
+## Measured possession
+
+possession.py observes consecutive clear holders after event detection on each analysed frame. It uses source frame distances and FPS. Gaps, cuts, ambiguous challenges and missing balls earn no time. Team percentages divide by the total measured time, excluding unassigned intervals. Unidentified control still counts for the team. In MatchPossession.jsx, player_possession_percentage adds each player's seconds divided by their own team's seconds times 100, using the combined totals for batches. This display switch requires no extra tracking or database fields. Estimates cover uploaded footage including any replays. They are not official match statistics.
+
+The normal match transaction stores one match_possession.stats_json row per clip. Single and batch match responses include possession. Combined results sum each included clip before ranking and calculating percentages. No time spans clip boundaries. POST /api/possession/summary reads matchId or batchId, team, number and name, then checks the saved statistics. Local Gemma selects validated wording on demand. No goals or completed passes are inferred from possession duration.
+
+
+## Optional stadium on upload
+
+GET /api/processing/stadiums combines distinct matches.location values with starter names. UploadScreen sends one optional stadium form field (200 characters maximum). The single job or batch state carries it to each job, including retries. The existing match insert saves location at completion. Blank uploads retain the old placeholder. Match Summary displays the location when either stadium switch is enabled.

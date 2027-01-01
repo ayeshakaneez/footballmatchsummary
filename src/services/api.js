@@ -13,6 +13,13 @@ async function request(path, method, options = {}) {
   return readResponse(response);
 }
 
+// The backend looks up this player's saved statistics for the whole match.
+export function generatePlayerSummary(matchId, batchId, team, player) {
+  return postJson('/api/possession/summary', {
+    matchId, batchId, team, number: player.number, name: player.name,
+  });
+}
+
 // Use this for form fields sent as JSON. Videos and photos use FormData.
 function postJson(path, fields) {
   return request(path, 'POST', {
@@ -139,6 +146,10 @@ export function removeFavorite(cardId, token) {
 // #endregion
 
 // #region Teams, feature flags and player photos — teams.py, features.py and players.py
+export function fetchStadiums() {
+  return request('/api/processing/stadiums', 'GET');
+}
+
 export function fetchTeams(signal) {
   return request('/api/teams', 'GET', { signal });
 }

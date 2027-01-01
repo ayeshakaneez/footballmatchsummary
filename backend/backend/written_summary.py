@@ -454,6 +454,41 @@ def generate_performance_summary(rows, performance_type, view_type):
     if not rows or any(not row["matches"] for row in rows):
         raise HTTPException(400, "Choose a saved performance record first.")
     choices = _performance_sentences(rows, performance_type)
+    return write_verified_lines(choices, performance_type, view_type)
+
+
+def generate_player_summary(side, player):
+    name = player["name"] or f"Player #{player['number']}"
+    team = side["team"]
+    seconds = player["seconds"]
+    duration = f"{seconds:.2f}".rstrip("0").rstrip(".")
+    if duration == "0":
+        duration = "under 0.01"
+    time = duration + (" second" if duration == "1" else " seconds")
+    leaders = [row for row in side["players"] if abs(row["seconds"] - side["players"][0]["seconds"]) < 0.000001]
+    choices = {"control": [
+        f"Playing for {team}, {name} controlled the ball for {time}.",
+        f"{name} spent {time} on the ball in {team} colours."
+    ]}
+    if player in leaders:
+        if len(leaders) > 1:
+            choices["rank"] = ["That puts them joint first among the team's identified players."]
+        else:
+            choices["rank"] = [f"That was the longest recorded time among {team}'s identified players.",
+                               f"No other identified {team} player spent as long on the ball."]
+    contributions = []
+    goals, passes = player["goals"], player["passes"]
+    if goals:
+        contributions.append("scored one goal" if goals == 1 else f"scored {goals} goals")
+    if passes:
+        contributions.append("completed one pass" if passes == 1 else f"completed {passes} passes")
+    if contributions:
+        action = " and ".join(contributions)
+        choices["actions"] = [f"{name} also {action}.", f"During the match, {name} {action}."]
+    return write_verified_lines(choices, "player", "possession summary")
+
+
+def write_verified_lines(choices, performance_type, view_type):
     if not generation_slot.acquire(blocking=False):
         raise HTTPException(429, "A summary is being written. Try again when it finishes.")
     try:

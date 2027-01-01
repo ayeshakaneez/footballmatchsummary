@@ -1,5 +1,16 @@
 # Footy AI — How to Change Things (plain-language guide)
 
+## Automatic player references
+
+Set `auto_player_gallery` to `yes` in [features.yaml](../features.yaml) before uploading.
+The backend looks for clear views of the same shirt in at least two frames and
+checks the number against the team's roster. It skips doubtful matches.
+The upload result's `pipeline_metrics.auto_player_gallery.images_added` counts
+new images. Zero is possible. Clips share the batch's private gallery.
+The separate `player_reference_images` switch controls the manual photos page.
+Turning collection off leaves earlier images in place. Deleting the saved match
+also removes its automatic gallery. No old video is reprocessed.
+
 ## Stop an upload during analysis
 
 Set `stop_analysis` to `enabled: yes` in [features.yaml](../features.yaml) and refresh.
@@ -508,3 +519,14 @@ Install Ollama, start it, and run `ollama pull gemma3:4b` once while online. Ope
 For team confirmation, the outlined player identifies the kit in each photo. The selector keeps bright and striped fabric when comparing shirts and favors representative photos from frames showing both kit groups. Refresh player cycles through alternatives from the same group.
 
 If a few sightings of a different shirt (such as a referee's) form a group by themselves, the selector sets them aside and checks the remaining players again. It shows photos only when both kits have enough distinct evidence. Use **Retry** on an existing failed chunk to run the check again on its saved video.
+
+## Possession on Match Summary
+
+Change team_possession, player_possession, most_possession and written_player_summary in features.yaml independently. With all four off the tracker is skipped. Use All Events to see the report, then choose a team or leave both visible. Each team has its own leader and player selector. A name needs matching shirt and team evidence. Existing matches without tracking data need a new upload.
+
+Set player_possession_percentage to yes to add percentages to the player list and each team's leader. Set it to no for seconds only. For example, 30 seconds out of 60 seconds for the team gives 50%.
+
+
+## Optional stadium on upload
+
+Turn on stadium_dropdown or stadium_input in features.yaml to show the optional fields before Start Upload. Both start off. Choosing one clears the other. Edit the starter names in processing.stadiums. Saved stadiums also appear in the dropdown.

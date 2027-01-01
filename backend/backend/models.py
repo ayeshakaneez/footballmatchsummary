@@ -118,6 +118,13 @@ class Match(Base):
     )
 
 
+class MatchPossession(Base):
+    __tablename__ = "match_possession"
+
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.match_id", ondelete="CASCADE"), primary_key=True)
+    stats_json: Mapped[str] = mapped_column(Unicode())
+
+
 class MatchSummary(Base):
     __tablename__ = "match_summaries"
 

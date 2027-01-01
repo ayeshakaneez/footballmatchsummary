@@ -1263,6 +1263,8 @@ def process_video(args, progress_cb=None):
                 boundaries.append(absolute)
         scenes = SceneTimeline(sorted(boundaries, key=lambda boundary: boundary.start))
 
+    possession = getattr(args, "possession", None)
+    auto_gallery = getattr(args, "auto_gallery", None)
     handled_scene_start = -1
 
     def process_batch(batch, frame_numbers):
@@ -1298,6 +1300,8 @@ def process_video(args, progress_cb=None):
             if ball_bbox is not None:
                 frames_with_ball += 1
             in_transition = offset in skip_offsets
+            if possession is not None and (in_transition or offset in reset_offsets):
+                possession.previous = None
             if offset in reset_offsets:
                 pending_events.extend(track_events.reset_scene(original_frame))
                 # Ids restart (offset) at a cut; old tracks' team votes are dead.
@@ -1337,8 +1341,17 @@ def process_video(args, progress_cb=None):
                     if player.get("has_ball") or float(player["bbox"][3]) - float(player["bbox"][1]) >= readable
                 }
                 scorer_identifier.observe_players(original_frame, frame, candidates)
+                # Only copy reference samples. Never change players or event decisions.
+                if auto_gallery is not None:
+                    auto_gallery.observe(original_frame, frame, candidates, scorer_identifier.identity_store)
                 _record_ball_possession(scorer_identifier, players, original_frame)
                 holder = next((t for t, p in players.items() if p.get("has_ball")), None)
+                if possession is not None and not possession.failed:
+                    try:
+                        possession.observe(original_frame, fps, players, holder, ball_bbox, scorer_identifier.identity_store)
+                    except Exception as error:
+                        print(f"Possession unavailable for this clip: {error}")
+                        possession.failed = True
                 if holder is not None:
                     # Whole-match possession timeline: a spoken name goes to
                     # whoever had the ball when it was said.

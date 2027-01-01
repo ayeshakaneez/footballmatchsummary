@@ -5,9 +5,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 from urllib.parse import urlsplit
 import re
+import json
+import possession
 import shutil
 import threading
 from time import perf_counter
@@ -91,6 +93,33 @@ _jobs_lock = threading.Lock()
 
 
 # Upload, confirm the kits and check progress.
+@router.get("/api/processing/stadiums")
+def stadiums(db: Session = Depends(get_db)):
+    if not load_features(log=False).get("stadium_dropdown"):
+        return []
+
+    # Starter choices also work before the first match has been saved.
+    names = ["Old Trafford", "Stadium of Light", "Stamford Bridge", "Wembley Stadium"]
+    query = text("""
+        SELECT DISTINCT LTRIM(RTRIM(location)) AS stadium
+        FROM matches
+        WHERE LTRIM(RTRIM(location)) NOT IN ('', 'Uploaded video', 'Uploaded videos')
+    """)
+    choices = {name.lower(): name for name in names}
+    for name in db.execute(query).scalars():
+        choices[name.lower()] = name
+    return sorted(choices.values(), key=str.lower)
+
+
+def upload_stadium(stadium):
+    if not stadium.strip():
+        return None
+    flags = load_features(log=False)
+    if flags.get("stadium_input") or flags.get("stadium_dropdown"):
+        return stadium.strip()
+    return None
+
+
 @router.get("/api/processing/lineups")
 def available_lineups():
     return match_lineups.options()
@@ -102,6 +131,7 @@ async def submit_file(
     video: UploadFile = File(...),
     user_id: int | None = Form(None),
     fixture_id: str | None = Depends(match_lineups.upload_selection),
+    stadium: str = Form("", max_length=200),
 ):
     # UploadScreen.jsx sends one file under the FormData key "video".
     suffix = Path(video.filename or "match.mp4").suffix.lower()
@@ -134,6 +164,7 @@ async def submit_file(
         status="queued",
         stage="Queued for team detection",
         fixture_id=fixture_id,
+        stadium=upload_stadium(stadium),
     )
     job_queue.submit(_detect_team_candidates, job_id)
     return {"job_id": job_id, "status": "queued"}
@@ -252,6 +283,7 @@ def stop_analysis(job_id: str, request: Request):
     try:
         cleanup.delete_upload(job.get("video_path"), UPLOAD_DIR)
         remove_job_media(job_id)
+        remove_auto_gallery(job_id)
     except OSError as error:
         with _jobs_lock:
             job["error"] = "Analysis stopped. Close any playing clips and retry clean-up."
@@ -259,6 +291,11 @@ def stop_analysis(job_id: str, request: Request):
     with _jobs_lock:
         _jobs.pop(job_id, None)
     return {"status": "stopped"}
+
+
+def remove_auto_gallery(match_key):
+    from identity.auto_gallery import remove_gallery
+    remove_gallery(match_key)
 
 
 def remove_job_media(job_id):
@@ -514,6 +551,7 @@ def get_match_summary(match_id: int, db: Session = Depends(get_db)):
             "location": match["location"],
             "userId": match["user_id"],
         },
+        "possession": read_possession(db, match_id),
         "reelUrl": reel_url,
         "separateGoalFoulReels": show_event_reels,
         "teams": teams,
@@ -522,6 +560,35 @@ def get_match_summary(match_id: int, db: Session = Depends(get_db)):
         "occurBy": occurrences,
         "players": players,
     }
+
+
+@router.post("/api/possession/summary")
+def player_summary(payload: dict):
+    if not load_features(log=False).get("written_player_summary"):
+        raise HTTPException(403, "Player summaries are disabled.")
+    # Read verified totals from the saved match, never from text supplied by the browser.
+    batch_id = payload.get("batchId")
+    if batch_id:
+        from .batches import combined_match
+        try:
+            batch_id = str(UUID(str(batch_id)))
+        except ValueError:
+            raise HTTPException(400, "Invalid batch.")
+        stats = combined_match(batch_id)["possession"]
+    elif isinstance(payload.get("matchId"), int):
+        with SessionLocal() as db:
+            stats = read_possession(db, payload["matchId"])
+    else:
+        raise HTTPException(400, "Select a saved match first.")
+
+    for side in (stats or {}).get("teams", []):
+        if side["team"] != payload.get("team"):
+            continue
+        for player in side["players"]:
+            if (player["number"] == payload.get("number") and player["name"] == payload.get("name")
+                    and player["seconds"] > 0):
+                return {"summary": written_summary.generate_player_summary(side, player)}
+    raise HTTPException(404, "No recorded possession for this player.")
 
 
 # Written summaries use the same details as the match screen.
@@ -853,8 +920,9 @@ def _persist_match(
         match_id = insert_id(db, """
             INSERT INTO matches (match_date, location, user_id, job_id, source_video, status)
             OUTPUT INSERTED.match_id
-            VALUES (:date, 'Uploaded video', :user_id, :job_id, :video, 'completed')
+            VALUES (:date, :location, :user_id, :job_id, :video, 'completed')
         """, {"date": datetime.now(timezone.utc).replace(tzinfo=None), "user_id": user_id,
+               "location": job.get("stadium") or "Uploaded video",
                "job_id": job["job_id"], "video": job["video_path"]})
         teams_by_name = {team_a.team_name: team_a, team_b.team_name: team_b}
         play_ids = {}
@@ -999,7 +1067,23 @@ def _persist_match(
         return match_id
 
 
+def save_possession(db, match_id, result):
+    # Same transaction as the match. Stopping analysis rolls back both.
+    stats = result.get("possession")
+    if stats:
+        query = text("INSERT INTO match_possession (match_id, stats_json) VALUES (:id, :stats)")
+        db.execute(query, {"id": match_id, "stats": json.dumps(stats, allow_nan=False)})
+
+
+def read_possession(db, match_id):
+    query = text("SELECT stats_json FROM match_possession WHERE match_id = :id")
+    data = db.execute(query, {"id": match_id}).scalar()
+    return json.loads(data) if data else None
+
+
 def _finish_job(job, result, fps, scores):
+    if job.get("stadium"):
+        result["location"] = job["stadium"]
     job_id = job["job_id"]
     check_stopped()
     finished = dict(status="completed", stage="Analysis complete", progress_percent=100, result=result)
@@ -1012,6 +1096,7 @@ def _finish_job(job, result, fps, scores):
     started = perf_counter()
     with SessionLocal() as db:
         match_id = _persist_match(job, result["events"], fps, scores, db=db)
+        save_possession(db, match_id, result)
         result["match_id"] = match_id
         result["db_response"] = {"success": True, "matchId": match_id}
 
@@ -1112,7 +1197,19 @@ def _process_job(job_id: str) -> None:
         teams = {1: job["team_a_name"], 2: job["team_b_name"]}
         squads = {key: match_lineups.squad(fixture, name) if fixture else _db_squad(name)
                   for key, name in teams.items()}
+        # Only the current upload's roster can supply names for automatic photos.
+        auto_gallery = None
+        if dict(config.features).get("auto_player_gallery"):
+            from identity.auto_gallery import AutomaticGallery
+            auto_gallery = AutomaticGallery(teams, squads)
+
+        flags = dict(config.features)
+        tracker = None
+        if possession.enabled(flags):
+            tracker = possession.PossessionTracker(teams, squads, flags)
         arguments = SimpleNamespace(
+            possession=tracker,
+            auto_gallery=auto_gallery,
             video=job["video_path"],
             output=str(OUTPUT_DIR / f"{job_id}.mp4"),
             tracking_model=str(tracking_path),
@@ -1224,10 +1321,33 @@ def _process_job(job_id: str) -> None:
         }
         if fixture:
             result["lineup"] = {key: fixture[key] for key in ("id", "label", "source")}
+        # Detection and highlights are finished. A failed gallery must not lose the match.
+        if auto_gallery is not None:
+            match_key = job.get("batch_id") or job_id
+            try:
+                _set_job(job_id, stage="Checking player references")
+                report = auto_gallery.collect(match_key, arguments.reid_embedder, ocr_engine)
+                pipeline_metrics["auto_player_gallery"] = report
+            except AnalysisStopped:
+                raise
+            except Exception as error:
+                pipeline_metrics["auto_player_gallery"] = {"status": "unavailable"}
+                print(f"Automatic player references unavailable: {error}")
+        if tracker is not None and not tracker.failed:
+            try:
+                result["possession"] = tracker.finish(
+                    fps, pipeline_result, auto_gallery, job.get("batch_id") or job_id, arguments.reid_embedder
+                )
+            except AnalysisStopped:
+                raise
+            except Exception as error:
+                print(f"Could not prepare possession statistics: {error}")
         _finish_job(job, result, fps, score_by_team_id)
     except AnalysisStopped:
         return
     except Exception as exc:
+        if not job.get("batch_id"):
+            remove_auto_gallery(job_id)
         _set_job(
             job_id,
             status="failed",

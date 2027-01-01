@@ -57,6 +57,19 @@ authentication:
 # 02. VIDEO UPLOAD AND STOP ANALYSIS
 # ==========================================================================
 
+# [UPLOAD - STADIUM] Enable either option or both. A stadium is optional.
+stadium_dropdown:
+  enabled: no
+  app_rebuild_needed: no
+  what_it_does: Choose a stadium from previous matches or the starter list.
+  accuracy: One selection applies to the whole upload.
+
+stadium_input:
+  enabled: no
+  app_rebuild_needed: no
+  what_it_does: Type a stadium name before starting the upload.
+  accuracy: Saved in matches.location when the match is saved.
+
 # [BACKEND - UPLOAD]
 # YES = Accept several clips from one match in a batch.
 # NO  = Reject batch uploads. Single videos still work.
@@ -92,12 +105,22 @@ refresh_player_samples:
   what_it_does: Shows Refresh player during team confirmation to cycle through existing detected kit photos in single and batch uploads. Does not retry event player identification.
   accuracy: Not applicable; shows another available sample of the same detected kit.
 
+# [BACKEND - AUTOMATIC PLAYER REFERENCES]
+# YES = Keep verified player images in a private gallery for each new match.
+# NO  = Skip automatic collection. The manual Player photos page is independent.
+# Clips in the same upload share references. Existing results stay unchanged.
+auto_player_gallery:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: Checks the team, repeated shirt numbers, roster and OSNet appearance.
+  accuracy: Unclear players are skipped. A video may produce no verified images.
+
 # [FRONTEND - HOME]
 # YES = Show Player photos so you can manage reference images.
 # NO  = Hide the page and keep the photos already saved.
 # This controls access to the screen. Player detection stays the same.
 player_reference_images:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Opens Player photos from Home to manage reference images.
   accuracy: Hiding the screen keeps saved photos and player detection unchanged.
@@ -131,7 +154,7 @@ goal_scorer_name:
 # NO  = Skip this estimate. Other goal checks still run.
 # [DEPENDENCY] Needs read_scoreboard. The estimated time can be wrong.
 score_jump_goals:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: When the score graphic jumps by one for EACH team between two highlight clips (0-1 to 1-2), adds the goal it would otherwise miss. The goal gets the right team, but its time and scorer are a guess when nothing else saw it.
   accuracy: Measured 7 Nov 2026 on Levante-Sevilla - the extra Sevilla goal was placed at 77.5 s, the real one was at 58 s (wrong time), so it is off. The final score comes from the graphic either way.
@@ -258,7 +281,7 @@ fouler_name:
 # YES = Include detected shots on target as their own events.
 # NO  = Leave shots out of results. They can still help identify goals.
 detect_shots:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Lists shots on target in the app's Match Events and gives them a highlight clip.
   accuracy: Unmeasured; some false shots on close-up replays.
@@ -267,7 +290,7 @@ detect_shots:
 # YES = Include goalkeeper saves as events without separate clips.
 # NO  = Leave saves out of results. Goal analysis can still use them.
 detect_saves:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Lists goalkeeper saves in Match Events (no clip; the shot already has one).
   accuracy: Unmeasured; a goal can be misread as a save when the ball is lost near the keeper.
@@ -276,7 +299,7 @@ detect_saves:
 # YES = Look for yellow and red cards in new videos.
 # NO  = Leave card events out of new results.
 detect_cards:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Finds yellow and red cards shown by the referee.
   accuracy: Tested on made-up frames only; needs the referee large on screen.
@@ -295,7 +318,7 @@ card_double_check:
 # YES = Include detected penalty kicks in new results.
 # NO  = Leave penalty events out of new results.
 detect_penalties:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Finds penalty kicks.
   accuracy: Tested on made-up frames only.
@@ -305,7 +328,7 @@ detect_penalties:
 # NO  = Leave crosses out of new results. Ordinary passes have their own switch.
 # Saved crosses also count in the pass totals shown in Match Summary.
 detect_crosses:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Finds crosses into the box.
   accuracy: Unmeasured.
@@ -315,7 +338,7 @@ detect_crosses:
 # NO  = Leave corner kicks out of new results.
 # [DEPENDENCY] Needs action_spotting in section 17.
 detect_corners:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Lists corner kicks found by the action-spotting model (no player, no clip). Needs the app built 7 Nov 2026 or later.
   accuracy: Unmeasured.
@@ -325,7 +348,7 @@ detect_corners:
 # NO  = Leave offsides out of new results.
 # [DEPENDENCY] Needs action_spotting in section 17.
 detect_offsides:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Lists offsides found by the action-spotting model (no player, no clip). Needs the app built 7 Nov 2026 or later.
   accuracy: Unmeasured; 1 offside spotted on Levante-Sevilla where the commentator said "the offside flag is up".
@@ -335,7 +358,7 @@ detect_offsides:
 # NO  = Leave free kicks out of new results.
 # [DEPENDENCY] Needs action_spotting in section 17.
 detect_free_kicks:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Lists free kicks found by the action-spotting model (no player, no clip). Needs the app built 7 Nov 2026 or later.
   accuracy: Unmeasured.
@@ -345,7 +368,7 @@ detect_free_kicks:
 # NO  = Leave substitutions out of new results.
 # [DEPENDENCY] Needs action_spotting in section 17.
 detect_substitutions:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Lists substitutions found by the action-spotting model (no player, no clip). Needs the app built 7 Nov 2026 or later.
   accuracy: Unmeasured.
@@ -373,6 +396,14 @@ separate_goal_foul_reels:
   app_rebuild_needed: no
   what_it_does: Creates separate goal and foul videos alongside the full reel. Requires highlight_clips.
   accuracy: Uses the events already detected in each clip.
+
+# [FRONTEND - HIGHLIGHT PLAYBACK]
+# YES = Silent highlights. NO = Restore the usual player with sound.
+mute_highlights:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: Hide volume controls and mute individual clips and reels.
+  accuracy: Playback only. Video analysis still uses the original audio.
 
 # [FRONTEND - HOME]
 # YES = Show the Highlights shortcut when a category below is on.
@@ -432,6 +463,48 @@ delete_match:
 # ==========================================================================
 # 11. MATCH SUMMARY, TEAM FILTERS AND GRAPHS
 # ==========================================================================
+
+# [FRONTEND - MATCH SUMMARY]
+# NO = Hide unassigned passes and shots from the team lists.
+# YES = Restore the extra Team unconfirmed row.
+show_unconfirmed_teams:
+  enabled: no
+  app_rebuild_needed: no
+  what_it_does: Show unconfirmed teams in pass details and shot attempt totals.
+  accuracy: Display only. Neither team receives the unassigned events.
+
+# YES = Show recorded shots by team after the last highlight in All Events.
+# NO  = Hide totals without changing shot detection or captions.
+show_shot_attempts:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: Count detected shot events for each team on Match Summary.
+  accuracy: Only recorded shots count. The unconfirmed team row is optional.
+
+# YES = Show one shot description only on videos without a goal or foul.
+# NO  = Use the regular caption setting below.
+summary_shot_caption:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: Give standalone shot clips a single line under the video.
+  accuracy: Display only. Does not change shot detection.
+
+# YES = Keep goal and foul captions, plus standalone shots if enabled above.
+# NO  = Restore all event captions. Videos and detection stay the same.
+summary_goal_foul_captions:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: Hide extra event text such as saves and free kicks on Match Summary.
+  accuracy: Display only. Saved events and pass statistics stay unchanged.
+
+# [FRONTEND - MATCH SUMMARY]
+# YES = Choose All Events, Goals or Fouls beside the team buttons.
+# NO  = Show all events. Team selection still works independently.
+summary_event_filter:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: Filter the counts, graphs and highlights for the opened match.
+  accuracy: Uses saved events. All Events restores passes, the written summary and full results.
 
 # [FRONTEND + BACKEND - MATCH SUMMARY]
 # YES = Filter events, counts, highlights and written text by team.
@@ -536,7 +609,7 @@ performance_search:
 # NO  = Use scorers and foulers only.
 # This uses existing records. See section 05 to detect or display assists.
 performance_include_assisters:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Adds saved assists to Player Performance and its match history.
   accuracy: Uses existing goal records. The assister_name switch controls detection separately.
@@ -564,7 +637,7 @@ player_full_name_match:
 # YES = Open with a table of teams from saved matches.
 # NO  = Wait for a team selection before showing results.
 show_teams_initially:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Opens Team Performance with the list of all teams in saved history.
   accuracy: Only changes the starting view.
@@ -573,7 +646,7 @@ show_teams_initially:
 # YES = Open with a table of eligible players from saved matches.
 # NO  = Wait for a player selection before showing results.
 show_players_initially:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Opens Player Performance with all eligible players in saved history.
   accuracy: The performance_include_assisters switch still controls who qualifies.
@@ -627,7 +700,7 @@ performance_bar_graph:
 # [DEPENDENCY] For a graph on opening, enable show_teams_initially,
 # team_performance_chart and a graph type.
 show_team_chart_initially:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Adds a comparison above the initial team list when team_performance_chart is on.
   accuracy: Uses the same team totals as the table.
@@ -638,7 +711,7 @@ show_team_chart_initially:
 # [DEPENDENCY] For a graph on opening, enable show_players_initially,
 # player_performance_chart and a graph type.
 show_player_chart_initially:
-  enabled: no
+  enabled: yes
   app_rebuild_needed: no
   what_it_does: Adds a comparison above the initial player list when player_performance_chart is on.
   accuracy: Uses the same player totals as the table.
@@ -759,3 +832,46 @@ action_spotting:
   app_rebuild_needed: no
   what_it_does: A trained model that spots shots and goals; helps find goals the other rules miss.
   accuracy: Good at shots, weak at goals; used only alongside other evidence.
+
+# ==================== POSSESSION | MATCH SUMMARY ====================
+# Tracking runs if team_possession, player_possession, most_possession or written_player_summary is on.
+# The percentage switch only changes how the saved times appear.
+# Single and combined uploads use the same tracking. Older videos need reanalysis.
+team_possession:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: Show the share of measured control time for each team.
+  accuracy: Estimated from visible ball control and available player evidence.
+
+player_possession:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: List individual possession times and unidentified time per team.
+  accuracy: Estimated from visible ball control and available player evidence.
+
+# NO = Percentages only. YES = Include seconds for teams and players.
+show_possession_seconds:
+  enabled: no
+  app_rebuild_needed: no
+  what_it_does: Show seconds in the match possession panel.
+  accuracy: Display only. Does not change tracking or stored values.
+
+# When seconds are visible, YES adds player percentages. NO shows player seconds only.
+# Applies to player_possession and most_possession independently.
+player_possession_percentage:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: Show each player's share of their own team's possession.
+  accuracy: Uses measured team time including unidentified players. Rounded to one decimal place.
+
+most_possession:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: Show the longest identified possession total on each team, including ties.
+  accuracy: Estimated from visible ball control and available player evidence.
+
+written_player_summary:
+  enabled: yes
+  app_rebuild_needed: no
+  what_it_does: Write a recap for a selected player with local Gemma using recorded evidence.
+  accuracy: Estimated from visible ball control and available player evidence.

@@ -1,3 +1,4 @@
+import HighlightVideo from '../components/HighlightVideo';
 import { FouledPlayer } from '../components/MatchEvents';
 import { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation, useOutletContext } from 'react-router-dom';
@@ -104,7 +105,7 @@ function HomeHighlights({ chips }) {
         <FouledPlayer player={details?.fouledPlayer} />
         {failed && <p>Video unavailable.</p>}
         {!failed && (
-          <video controls playsInline preload="metadata" src={videoPath} aria-label={title + ' ' + label}
+          <HighlightVideo controls playsInline preload="metadata" src={videoPath} aria-label={title + ' ' + label}
             onError={() => setFailedVideos(previous => [...previous, video])} />
         )}
       </article>
@@ -220,7 +221,7 @@ function SavedHighlights({ matchId, batchId }) {
         {/* Video Clip Preview */}
         {highlight.videoPath && (
           <div style={listStyles.videoContainer} onClick={(e) => e.stopPropagation()}>
-            <video
+            <HighlightVideo
               src={highlight.videoPath}
               controls
               preload="metadata"
@@ -228,7 +229,7 @@ function SavedHighlights({ matchId, batchId }) {
               style={listStyles.videoPlayer}
             >
               Your browser does not support video playback.
-            </video>
+            </HighlightVideo>
           </div>
         )}
 
@@ -348,7 +349,7 @@ function ExpandedHighlightView() {
       <div style={detailStyles.videoPlayer}>
         <div style={detailStyles.videoContainer}>
           {hasVideo && (
-            <video
+            <HighlightVideo
               key={videoUrl}
               src={videoUrl}
               controls
@@ -358,7 +359,7 @@ function ExpandedHighlightView() {
               style={detailStyles.clipVideo}
             >
               Your browser does not support video playback.
-            </video>
+            </HighlightVideo>
           )}
           {!hasVideo && (
             <div style={detailStyles.noVideoFallback}>

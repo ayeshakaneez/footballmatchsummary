@@ -3,6 +3,7 @@ import { useNavigate, useLocation, useParams, useOutletContext } from 'react-rou
 import { AppColors, FontFamily } from '../theme';
 import { fetchMatchSummary, fetchBatchMatchSummary, fetchLatestMatch, resolveVideoUrl } from '../services/api';
 import { countGoalsAndFouls, eventsForTeam, getTeamNames, isEventVisible } from '../services/eventVisibility';
+import MatchPossession from '../components/MatchPossession';
 import Scoreboard from '../components/Scoreboard';
 import PassDetails from '../components/PassDetails';
 import WrittenSummary from '../components/WrittenSummary';
@@ -22,6 +23,7 @@ function MatchSummaryScreen() {
   const flags = useOutletContext();
   const highlightsSection = useRef(null);
   const [result, setResult] = useState(null);
+  const [selectedEvent, setSelectedEvent] = useState(''); // Empty means All Events.
   const [selectedTeam, setSelectedTeam] = useState(''); // Empty means All Teams.
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -44,6 +46,8 @@ function MatchSummaryScreen() {
         }
 
         if (!active) return;
+        setSelectedTeam('');
+        setSelectedEvent('');
         setResult(data);
         setError(null);
       } catch (error) {
@@ -102,10 +106,14 @@ function MatchSummaryScreen() {
 
   // 2. Prepare the selected team's results.
   const matchData = result;
+  const stadium = matchData.match?.location || matchData.location;
+  const showStadium = (flags.stadium_input || flags.stadium_dropdown)
+    && stadium && stadium !== 'Uploaded video' && stadium !== 'Uploaded videos';
   const savedMatchId = matchData.match?.matchId || matchData.match_id;
   const batchId = routeBatchId || matchData.batchId;
   // Use the same filter in one place at a time.
   const showChips = flags.summary_team_filter && flags.summary_team_chips;
+  const eventFilter = flags.summary_event_filter ? selectedEvent : '';
   let team = '';
   if (flags.summary_team_filter) team = selectedTeam;
 
@@ -117,7 +125,7 @@ function MatchSummaryScreen() {
   else if (batchId) backPage = '/predictions';
 
   function openHighlights() {
-    if (batchId || team) {
+    if (batchId || team || eventFilter) {
       scrollToHighlights();
     } else {
       navigate('/highlights', { state: { matchId: savedMatchId || stateMatchId } });
@@ -137,7 +145,7 @@ function MatchSummaryScreen() {
 
   // Count only this team's goals and fouls. The scoreboard always shows both teams.
   const allEvents = (matchData.events || []).filter(isEventVisible);
-  const events = eventsForTeam(allEvents, team);
+  const events = eventsForTeam(allEvents, team, eventFilter);
   const { goalCount, foulCount } = countGoalsAndFouls(events);
   let goals = goalCount + ' goals';
   let fouls = foulCount + ' fouls';
@@ -147,6 +155,11 @@ function MatchSummaryScreen() {
   // Edit the sentence above the passes here.
   let summaryText = 'This match includes ' + goals + ' and ' + fouls + '.';
   if (team) summaryText = <><strong>{team}</strong> · {goals} · {fouls}</>;
+
+  if (eventFilter) {
+    const count = eventFilter === 'goal' ? goals : fouls;
+    summaryText = <><strong>{team || 'All Teams'}</strong> · {count}</>;
+  }
 
   // A paragraph needs a batch ID or a saved match ID that agrees with History.
   const sameMatch = !stateMatchId || String(savedMatchId) === String(stateMatchId);
@@ -192,6 +205,8 @@ function MatchSummaryScreen() {
       <div style={styles.scrollContent}>
         <Scoreboard match={matchData} teamNames={teamNames} team={team} onSelectTeam={setSelectedTeam} />
 
+        {showStadium && <p style={styles.stadium}><strong>Stadium</strong> · {stadium}</p>}
+
         {/* Team filters, event totals, passes and the written summary. */}
         <div style={styles.aiInsight}>
           <div style={styles.insightCard}>
@@ -202,40 +217,61 @@ function MatchSummaryScreen() {
                 </svg>
                 MATCH SUMMARY
               </div>
-              {showChips && (
-                <div className="summary-team-chips" role="group" aria-label="Filter match results by team">
-                  {filterNames.map((name, index) => (
-                    <button key={index} type="button" aria-pressed={team === name} onClick={() => setSelectedTeam(name)}>
-                      {name || 'All Teams'}
-                    </button>
-                  ))}
+              {(flags.summary_event_filter || showChips) && (
+                <div style={styles.filters}>
+                  {flags.summary_event_filter && (
+                    <select aria-label="Filter match results by event" style={styles.eventSelect}
+                      value={eventFilter} onChange={event => setSelectedEvent(event.target.value)}>
+                      <option value="">All Events</option>
+                      <option value="goal">Goals</option>
+                      <option value="foul">Fouls</option>
+                    </select>
+                  )}
+                  {showChips && (
+                    <div className="summary-team-chips" role="group" aria-label="Filter match results by team">
+                      {filterNames.map((name, index) => (
+                        <button key={index} type="button" aria-pressed={team === name} onClick={() => setSelectedTeam(name)}>
+                          {name || 'All Teams'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
             <p style={styles.insightText} aria-live="polite">
               {summaryText}
             </p>
-            <PassDetails match={matchData} teamNames={teamNames} team={team} />
-            {showWrittenSummary && (
-              <WrittenSummary match={matchData} batchId={batchId} team={team} />
-            )}
+            {/* Keep the full paragraph in memory while viewing just goals or fouls. */}
+            <div hidden={Boolean(eventFilter)}>
+              <PassDetails match={matchData} teamNames={teamNames} team={team} />
+              {showWrittenSummary && (
+                <WrittenSummary match={matchData} batchId={batchId} team={team} />
+              )}
+            </div>
           </div>
         </div>
+
+        {!eventFilter && (
+          <MatchPossession key={batchId || savedMatchId} stats={matchData.possession}
+            team={team} matchId={savedMatchId} batchId={batchId} />
+        )}
 
         {/* Both Home and History open this same match summary. */}
         {showGraphs && (
           <Suspense fallback={<p role="status">Loading graphs…</p>}>
-            <MatchGraphs key={batchId || savedMatchId} match={matchData} teamNames={teamNames} team={team} />
+            <MatchGraphs key={batchId || savedMatchId} match={matchData} teamNames={teamNames}
+              team={team} eventFilter={eventFilter} />
           </Suspense>
         )}
 
-        {matchData.score_sheet && <section style={styles.scorersSection}>
+        {matchData.score_sheet && eventFilter !== 'foul' && <section style={styles.scorersSection}>
           <h2>Detected scorers</h2>
           {players.length === 0 && <p>No scorer identities were confirmed.</p>}
           {players.map(renderScorer)}
         </section>}
 
-        <MatchHighlights match={matchData} team={team} sectionRef={highlightsSection} />
+        <MatchHighlights match={matchData} teamNames={teamNames} team={team} eventFilter={eventFilter} sectionRef={highlightsSection} />
 
         <div style={styles.bottomSpace} />
       </div>
@@ -255,6 +291,7 @@ const pageStyle = {
 };
 
 const styles = {
+  stadium: { textAlign: 'center', margin: '10px 16px', overflowWrap: 'anywhere' },
   container: pageStyle,
   bottomSpace: { height: '20px' },
   scorersSection: { padding: 16 },
@@ -346,6 +383,14 @@ const styles = {
     borderRadius: '16px',
     padding: '20px',
     border: `1px solid ${AppColors.primary}33`,
+  },
+  filters: {
+    display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, maxWidth: '100%',
+  },
+  eventSelect: {
+    minHeight: 38, padding: '8px 14px', borderRadius: 24, cursor: 'pointer',
+    border: '1px solid #b9d9c2', backgroundColor: 'white', color: AppColors.textPrimary,
+    fontFamily: FontFamily, fontSize: 14, fontWeight: 600,
   },
   insightHeader: {
     display: 'flex',
